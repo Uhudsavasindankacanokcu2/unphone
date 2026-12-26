@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.2.1] - 2026-12-26
+
+- **Slow-header DoS hardening:** replaces bare `http.ListenAndServe` calls in `unphone ui` and `unphone shield --ui` with `&http.Server{ReadHeaderTimeout: 10 * time.Second}`, caught while dogfooding `unhack code`.
+
 ## [1.2.0] - 2026-12-26
 
 - **Encrypted DNS upstreams:** `unphone shield` now supports RFC 8484 DNS-over-HTTPS (`https://...`) and RFC 7858 DNS-over-TLS (`tls://...`) forwarding with offline TLS tests.

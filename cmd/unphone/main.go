@@ -325,7 +325,12 @@ func cmdUI(args []string) error {
 		return audit.BuildFull(conns, listeners, agents), nil
 	})
 	fmt.Fprintf(os.Stderr, "unphone: dashboard running at http://%s\n", listen)
-	return http.ListenAndServe(listen, handler)
+	srv := &http.Server{
+		Addr:              listen,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	return srv.ListenAndServe()
 }
 
 func cmdShield(args []string) error {
@@ -391,7 +396,12 @@ func cmdShield(args []string) error {
 		}, sh.Stats)
 		go func() {
 			fmt.Fprintf(os.Stderr, "unphone shield: dashboard at http://%s\n", uiAddr)
-			_ = http.ListenAndServe(uiAddr, h)
+			srv := &http.Server{
+				Addr:              uiAddr,
+				Handler:           h,
+				ReadHeaderTimeout: 10 * time.Second,
+			}
+			_ = srv.ListenAndServe()
 		}()
 	}
 
