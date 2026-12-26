@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0] - 2026-12-26
+
+- **Encrypted DNS upstreams:** `unphone shield` now supports RFC 8484 DNS-over-HTTPS (`https://...`) and RFC 7858 DNS-over-TLS (`tls://...`) forwarding with offline TLS tests.
+- **Live-resolved `nftables` & resolver exports:** adds `unphone rules --format nft --resolve` (populating real `blocked_v4`/`blocked_v6` elements), `dnsmasq`, `unbound`, `adguard`, and `--remove-hosts` rollback CLI flag.
+- **Process provenance:** adds `PPID`, binary path, and cached macOS `codesign` Authority / Team ID enrichment on flagged external connections.
+- **Fuzzing & CI:** adds DNS parser fuzz tests (`FuzzParseQuestion`, `FuzzDecodeName`, `FuzzSinkholeHandlePacket`) and upgrades workflows to Node 24.
+
 ## v1.1.0 - 2026-12-26
 
 - **DoH detection & 300+ rules:** added `doh` classification for major DNS-over-HTTPS resolvers (domains + well-known resolver IPs) and expanded curated telemetry rules covering OpenTelemetry/Grafana/Honeycomb/Splunk/Elastic, Reddit/Snap/Pinterest/Quora pixels, Windows/Edge/Apple Siri/Spotlight, Raycast/Notion/Figma/Linear/Vercel/Cursor/Windsurf, and Vizio/Sony/Hisense/TCL ACR.

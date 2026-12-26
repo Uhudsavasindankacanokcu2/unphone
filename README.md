@@ -2,8 +2,10 @@
 
 Live outbound egress monitor, telemetry snitch, and encrypted local DNS sinkhole (UDP/TCP/DoH/DoT) for macOS and Linux. Single zero-dependency Go binary with an embedded topology dashboard.
 
+[![GitHub Stars](https://img.shields.io/github/stars/Uhudsavasindankacanokcu2/unphone?style=flat&logo=github)](https://github.com/Uhudsavasindankacanokcu2/unphone/stargazers)
+[![Downloads](https://img.shields.io/github/downloads/Uhudsavasindankacanokcu2/unphone/total?style=flat)](https://github.com/Uhudsavasindankacanokcu2/unphone/releases)
+[![Release](https://img.shields.io/github/v/release/Uhudsavasindankacanokcu2/unphone?style=flat)](https://github.com/Uhudsavasindankacanokcu2/unphone/releases)
 [![CI](https://github.com/Uhudsavasindankacanokcu2/unphone/actions/workflows/ci.yml/badge.svg)](https://github.com/Uhudsavasindankacanokcu2/unphone/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Uhudsavasindankacanokcu2/unphone)](https://github.com/Uhudsavasindankacanokcu2/unphone/releases)
 [![Go](https://img.shields.io/badge/go-1.22%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -81,6 +83,33 @@ Measured with `make bench` on Apple M2 (`darwin/arm64`, Go 1.27.4):
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 | --- | ---: | ---: | ---: |
 | `BenchmarkClassify` | 81.28 ns | 48 B | 1 |
+
+## Common use cases
+
+- **Zero-dependency CLI alternative to Little Snitch & Pi-hole:** inspect outbound connections, listening sockets, and persistence items (`LaunchAgents`/`systemd`) with `codesign` Authority / Team ID provenance on macOS and Linux.
+- **Run an encrypted local DNS sinkhole:** block 255+ OS, browser, SaaS, and smart-TV telemetry domains while forwarding allowed lookups over DNS-over-HTTPS (`https://1.1.1.1/dns-query`, RFC 8484) or DNS-over-TLS (`tls://1.1.1.1:853`, RFC 7858).
+- **Generate reversible firewall & resolver blocklists:** export live-resolved `nftables` (`--format nft --resolve`), macOS `pf`, `unbound`, `dnsmasq`, AdGuard, or `/etc/hosts` rules with atomic `--remove-hosts` rollback.
+
+## Related zero-dependency security tools
+
+Install any tool via `brew tap Uhudsavasindankacanokcu2/tap`:
+
+| Tool | Purpose | Stack |
+| --- | --- | --- |
+| [unleak](https://github.com/Uhudsavasindankacanokcu2/unleak) | Local secret, PII, and stdio/HTTP MCP firewall for AI coding agents | Go (stdlib) |
+| [unphone](https://github.com/Uhudsavasindankacanokcu2/unphone) | CLI egress monitor, telemetry snitch, and encrypted DoH/DoT DNS sinkhole | Go (stdlib) |
+| [reproof](https://github.com/Uhudsavasindankacanokcu2/reproof) | Binary supply-chain diff & hardening verifier for ELF, Mach-O/Fat, PE | Rust (stdlib) |
+| [airghost](https://github.com/Uhudsavasindankacanokcu2/airghost) | Zero-root LAN, Tuya IoT, UPnP IGD, and hidden camera scanner | Go (stdlib) |
+
+## Star History
+
+<a href="https://star-history.com/#Uhudsavasindankacanokcu2/unphone&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Uhudsavasindankacanokcu2/unphone&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Uhudsavasindankacanokcu2/unphone&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Uhudsavasindankacanokcu2/unphone&type=Date" />
+ </picture>
+</a>
 
 ## License
 
