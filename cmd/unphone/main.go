@@ -38,7 +38,7 @@ Usage:
   unphone top [--interval 2s] [--category cat]         Live terminal monitor of outbound sockets
   unphone ui [--listen 127.0.0.1:7777]                 Open local zero-CDN topology dashboard
   unphone shield [flags]                               Run local UDP/TCP DNS sinkhole (+ DoH/DoT upstream)
-  unphone rules [--format fmt] [--resolve]             Export reversible blocklist rules (hosts/pf/nft/dnsmasq/unbound/adguard/sing-box/clash/lsrules)
+  unphone rules [--format fmt] [--resolve]             Export reversible blocklist rules (hosts/hosts6/pf/nft/dnsmasq/unbound/adguard/sing-box/clash/lsrules/rpz)
   unphone doctor [--json]                              Check system DNS, /etc/hosts block, DoH sockets, and local ports
   unphone check <domain|ip>                            Classify a single domain or IP
   unphone test                                         Run offline self-verification suite
@@ -431,11 +431,12 @@ func cmdShield(args []string) error {
 func cmdRules(args []string) error {
 	fset := flag.NewFlagSet("rules", flag.ContinueOnError)
 	var format, applyPath, removePath string
-	var resolveIPs bool
+	var resolveIPs, dualStackIPv6 bool
 	var extra multiFlag
-	fset.StringVar(&format, "format", "hosts", "output format: hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, lsrules, or list")
+	fset.StringVar(&format, "format", "hosts", "output format: hosts, hosts6, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, lsrules, rpz, or list")
 	fset.Var(&extra, "extra", "additional domain to include (repeatable)")
 	fset.BoolVar(&resolveIPs, "resolve", false, "resolve telemetry domains to IPv4/IPv6 elements for --format nft")
+	fset.BoolVar(&dualStackIPv6, "ipv6", false, "also emit :: entries when --format hosts")
 	fset.StringVar(&applyPath, "apply-hosts", "", "atomically merge hosts block into specified file path")
 	fset.StringVar(&removePath, "remove-hosts", "", "atomically remove managed unphone block from specified hosts file")
 	if err := fset.Parse(args); err != nil {
@@ -453,6 +454,9 @@ func cmdRules(args []string) error {
 	domains := append(intel.TelemetryDomains(), extra...)
 	var out string
 	var err error
+	if dualStackIPv6 && strings.EqualFold(format, "hosts") {
+		format = "hosts6"
+	}
 	if resolveIPs && strings.EqualFold(format, "nft") {
 		v4, v6 := blocker.ResolveDomains(domains, 1500*time.Millisecond)
 		out, err = blocker.RenderWithResolvedIPs(format, domains, v4, v6)
@@ -463,8 +467,8 @@ func cmdRules(args []string) error {
 		return err
 	}
 	if applyPath != "" {
-		if format != "hosts" {
-			return errors.New("--apply-hosts requires --format hosts")
+		if format != "hosts" && format != "hosts6" && format != "hosts-ipv6" {
+			return errors.New("--apply-hosts requires --format hosts or hosts6")
 		}
 		if err := blocker.ApplyHostsFile(applyPath, out); err != nil {
 			return err
@@ -679,6 +683,9 @@ func cmdTest() error {
 	if ls, err := blocker.Render("lsrules", []string{"metrics.apple.com"}); err != nil || !strings.Contains(ls, `"remote-domains"`) {
 		return errors.New("blocker lsrules render failed")
 	}
+	if rpz, err := blocker.Render("rpz", []string{"metrics.apple.com"}); err != nil || !strings.Contains(rpz, "*.metrics.apple.com CNAME .") {
+		return errors.New("blocker rpz render failed")
+	}
 
 	// 4b. Verify CNAME cloaking answer inspection.
 	cnamePkt := dns.BuildQuery(0x99, "t.firstparty.example", dns.TypeA)
@@ -709,7 +716,7 @@ func cmdTest() error {
 	fmt.Printf("ok  intel: %d domain rules (%d telemetry), DoH + label-boundary safe\n", intel.RuleCount(), len(intel.TelemetryDomains()))
 	fmt.Printf("ok  collect: darwin lsof (conns+listeners) and linux /proc/net parsers verified\n")
 	fmt.Printf("ok  dns shield: RFC 1035 UDP/TCP + DoH/DoT sinkhole + CNAME-cloaking unmask verified\n")
-	fmt.Printf("ok  blocker: hosts/pf/nft(--resolve)/dnsmasq/unbound/adguard/sing-box/clash/lsrules/list verified\n")
+	fmt.Printf("ok  blocker: hosts/hosts6/pf/nft(--resolve)/dnsmasq/unbound/adguard/sing-box/clash/lsrules/rpz verified\n")
 	fmt.Printf("ok  ui: embedded dashboard, /api/audit, and /api/dns verified\n")
 	fmt.Printf("ok  elapsed: %s\n", time.Since(start).Round(time.Microsecond))
 	return nil

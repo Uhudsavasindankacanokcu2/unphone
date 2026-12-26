@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0 - 2026-12-26
+
+- Added Response Policy Zone (`--format rpz`) BIND 9 / Knot Resolver / PowerDNS Recursor zone exporter (`$TTL 300`, SOA/NS header, apex + wildcard `CNAME .` rules) to `unphone rules`.
+- Added dual-stack IPv4+IPv6 hosts export (`--format hosts6` / `--format hosts --ipv6`).
+- Added explicit `permissions: contents: read` in `.github/workflows/ci.yml`.
+
 ## 1.4.0 - 2026-12-26
 
 - Added first-party DNS CNAME-cloaking unmasking in `unphone shield` (`dns.InspectAnswerCNAMEs`): upstream UDP/TCP/DoH/DoT answers whose CNAME chains resolve into blocked telemetry domains are sinkholed, recorded with `cname-cloak:<rule>` and `cname_blocked` stats, and never cached unless the queried domain is explicitly allowlisted.

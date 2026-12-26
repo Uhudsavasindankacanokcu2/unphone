@@ -65,6 +65,14 @@ func TestRenderFormats(t *testing.T) {
 	if lsParsed.Name == "" || len(lsParsed.Rules) != 1 || lsParsed.Rules[0].Action != "deny" || lsParsed.Rules[0].Process != "any" || len(lsParsed.Rules[0].RemoteDomains) != 2 {
 		t.Fatalf("unexpected lsrules payload: %+v", lsParsed)
 	}
+	rpz, err := Render("rpz", domains)
+	if err != nil || !strings.Contains(rpz, "@ IN SOA localhost.") || !strings.Contains(rpz, "a.telemetry.test CNAME .\n*.a.telemetry.test CNAME .\n") {
+		t.Fatalf("unexpected rpz output: err=%v out=%s", err, rpz)
+	}
+	h6, err := Render("hosts6", domains)
+	if err != nil || !strings.Contains(h6, "0.0.0.0 a.telemetry.test\n:: a.telemetry.test\n") {
+		t.Fatalf("unexpected hosts6 output: err=%v out=%s", err, h6)
+	}
 }
 
 func TestHostsMergeApplyRollback(t *testing.T) {

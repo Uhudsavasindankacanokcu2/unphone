@@ -18,7 +18,7 @@ const (
 )
 
 // Render renders a deterministic blocklist in the requested format:
-// hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, lsrules, or list.
+// hosts, hosts6, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, lsrules, rpz, or list.
 func Render(format string, domains []string) (string, error) {
 	return RenderWithResolvedIPs(format, domains, nil, nil)
 }
@@ -33,6 +33,16 @@ func RenderWithResolvedIPs(format string, domains []string, v4, v6 []string) (st
 		b.WriteString(HostsBeginMarker + "\n")
 		for _, d := range clean {
 			fmt.Fprintf(&b, "0.0.0.0 %s\n", d)
+		}
+		b.WriteString(HostsEndMarker + "\n")
+		return b.String(), nil
+
+	case "hosts6", "hosts-ipv6":
+		var b strings.Builder
+		b.WriteString(HostsBeginMarker + "\n")
+		for _, d := range clean {
+			fmt.Fprintf(&b, "0.0.0.0 %s\n", d)
+			fmt.Fprintf(&b, ":: %s\n", d)
 		}
 		b.WriteString(HostsEndMarker + "\n")
 		return b.String(), nil
@@ -162,11 +172,28 @@ func RenderWithResolvedIPs(format string, domains []string, v4, v6 []string) (st
 		}
 		return string(buf) + "\n", nil
 
+	case "rpz":
+		var b strings.Builder
+		b.WriteString("; unphone Response Policy Zone (BIND 9 / Knot / PowerDNS)\n")
+		b.WriteString("$TTL 300\n")
+		b.WriteString("@ IN SOA localhost. hostmaster.localhost. (\n")
+		b.WriteString("    1       ; serial\n")
+		b.WriteString("    3600    ; refresh\n")
+		b.WriteString("    600     ; retry\n")
+		b.WriteString("    86400   ; expire\n")
+		b.WriteString("    300 )   ; minimum\n")
+		b.WriteString("@ IN NS localhost.\n")
+		for _, d := range clean {
+			fmt.Fprintf(&b, "%s CNAME .\n", d)
+			fmt.Fprintf(&b, "*.%s CNAME .\n", d)
+		}
+		return b.String(), nil
+
 	case "list":
 		return strings.Join(clean, "\n") + "\n", nil
 
 	default:
-		return "", fmt.Errorf("unsupported format %q (expected hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, lsrules, or list)", format)
+		return "", fmt.Errorf("unsupported format %q (expected hosts, hosts6, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, lsrules, rpz, or list)", format)
 	}
 }
 
