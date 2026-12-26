@@ -15,8 +15,11 @@ import (
 // Connection represents one active TCP or UDP socket owned by a local process.
 type Connection struct {
 	PID        int            `json:"pid"`
+	PPID       int            `json:"ppid,omitempty"`
 	Process    string         `json:"process"`
 	BinaryPath string         `json:"binary_path,omitempty"`
+	SignedBy   string         `json:"signed_by,omitempty"`
+	TeamID     string         `json:"team_id,omitempty"`
 	User       string         `json:"user,omitempty"`
 	Proto      string         `json:"proto"`
 	LocalAddr  string         `json:"local_addr"`
@@ -92,6 +95,7 @@ func SnapshotFull(resolveDNS bool) ([]Connection, []Listener, []LaunchAgent, err
 		conns[i].Vendor = info.Vendor
 		conns[i].Severity = info.Severity
 	}
+	enrichProcessProvenance(conns)
 	enrichAgents(agents)
 	return conns, listeners, agents, nil
 }

@@ -21,7 +21,7 @@
     <text x="26" y="290" fill="#c9d1d9">claude                     3          0        <tspan fill="#58a6ff">2</tspan>        1</text>
     <line x1="26" y1="316" x2="854" y2="316" stroke="#21262d" stroke-width="1"/>
     <text x="26" y="344" fill="#7ee787">$</text>
-    <text x="40" y="344" fill="#e6edf3">unphone shield --listen 127.0.0.1:5353 --mode zero</text>
-    <text x="26" y="366" fill="#8b949e">unphone shield: udp://127.0.0.1:5353 -&gt; 1.1.1.1:53 (150+ telemetry rules active)</text>
+    <text x="40" y="344" fill="#e6edf3">unphone shield --listen 127.0.0.1:5353 --upstream https://1.1.1.1/dns-query</text>
+    <text x="26" y="366" fill="#8b949e">unphone shield: udp://127.0.0.1:5353 -&gt; doh upstream (307 rules · nft --resolve · unbound)</text>
   </g>
 </svg>

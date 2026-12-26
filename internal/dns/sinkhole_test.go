@@ -1,9 +1,12 @@
 package dns
 
 import (
+	"crypto/tls"
 	"encoding/binary"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -163,5 +166,74 @@ func TestSinkholeTCPAllowlistAndBlocklistFile(t *testing.T) {
 	// Verify TTL extraction clamps properly.
 	if ttl := extractMinTTL(resp); ttl != 60*time.Second {
 		t.Fatalf("expected 60s TTL, got %s", ttl)
+	}
+}
+
+func TestSinkholeDoHAndDoT(t *testing.T) {
+	makeReply := func(q []byte) []byte {
+		resp := make([]byte, len(q))
+		copy(resp, q)
+		resp[2] = 0x81
+		resp[3] = 0x80
+		binary.BigEndian.PutUint16(resp[6:8], 1)
+		return append(resp, 0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 203, 0, 113, 10)
+	}
+
+	// 1. Mock DoH (RFC 8484) TLS server.
+	dohSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Content-Type") != "application/dns-message" {
+			http.Error(w, "bad ct", http.StatusUnsupportedMediaType)
+			return
+		}
+		q, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(makeReply(q))
+	}))
+	defer dohSrv.Close()
+
+	shDoH := NewSinkhole(dohSrv.URL, "zero", nil)
+	shDoH.httpClient = dohSrv.Client()
+	if shDoH.UpstreamMode() != "doh" {
+		t.Fatalf("expected doh mode, got %s", shDoH.UpstreamMode())
+	}
+	resp := shDoH.HandlePacket(BuildQuery(0x11, "example.org", TypeA), "127.0.0.1:9000")
+	if got := net.IP(resp[len(resp)-4:]).String(); got != "203.0.113.10" {
+		t.Fatalf("expected DoH reply 203.0.113.10, got %s", got)
+	}
+
+	// 2. Mock DoT (RFC 7858) TLS server reusing httptest certificate.
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", dohSrv.TLS.Clone())
+	if err != nil {
+		// Fallback to TLS config extracted from server config.
+		t.Skip("tls listener unavailable")
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var lb [2]byte
+		if _, err := io.ReadFull(conn, lb[:]); err != nil {
+			return
+		}
+		q := make([]byte, binary.BigEndian.Uint16(lb[:]))
+		if _, err := io.ReadFull(conn, q); err != nil {
+			return
+		}
+		r := makeReply(q)
+		binary.BigEndian.PutUint16(lb[:], uint16(len(r)))
+		_, _ = conn.Write(append(lb[:], r...))
+	}()
+
+	shDoT := NewSinkhole("tls://"+ln.Addr().String(), "zero", nil)
+	shDoT.tlsConfig = &tls.Config{InsecureSkipVerify: true}
+	if shDoT.UpstreamMode() != "dot" {
+		t.Fatalf("expected dot mode, got %s", shDoT.UpstreamMode())
+	}
+	respT := shDoT.HandlePacket(BuildQuery(0x22, "example.org", TypeA), "127.0.0.1:9001")
+	if got := net.IP(respT[len(respT)-4:]).String(); got != "203.0.113.10" {
+		t.Fatalf("expected DoT reply 203.0.113.10, got %s", got)
 	}
 }

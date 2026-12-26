@@ -35,8 +35,8 @@ Usage:
   unphone watch [flags]                                Alert on new telemetry, DoH, listeners, or persistence agents
   unphone top [--interval 2s] [--category cat]         Live terminal monitor of outbound sockets
   unphone ui [--listen 127.0.0.1:7777]                 Open local zero-CDN topology dashboard
-  unphone shield [flags]                               Run local UDP/TCP DNS telemetry sinkhole (+ optional UI)
-  unphone rules [--format hosts|pf|nft|list]           Export reversible blocklist rules
+  unphone shield [flags]                               Run local UDP/TCP DNS sinkhole (+ DoH/DoT upstream)
+  unphone rules [--format fmt] [--resolve]             Export reversible blocklist rules (hosts/pf/nft/dnsmasq/unbound/adguard)
   unphone check <domain|ip>                            Classify a single domain or IP
   unphone test                                         Run offline self-verification suite
   unphone version                                      Print version
@@ -45,8 +45,11 @@ Examples:
   unphone audit --save-baseline baseline.json
   unphone audit --diff baseline.json
   unphone watch --interval 10s
-  unphone shield --listen 127.0.0.1:5353 --ui 127.0.0.1:7777 --mode zero
-  unphone rules --format pf > unphone.pf
+  unphone shield --listen 127.0.0.1:5353 --upstream https://1.1.1.1/dns-query --ui 127.0.0.1:7777
+  unphone shield --listen 127.0.0.1:5353 --upstream tls://1.1.1.1:853
+  unphone rules --format nft --resolve > unphone.nft
+  unphone rules --format unbound > unphone.conf
+  unphone rules --remove-hosts /etc/hosts
   unphone check vortex.data.microsoft.com
 `
 
@@ -392,8 +395,8 @@ func cmdShield(args []string) error {
 		}()
 	}
 
-	fmt.Fprintf(os.Stderr, "unphone shield: udp://%s (tcp=%v) -> upstream %s (mode=%s, %d telemetry + %d extra rules)\n",
-		listen, tcpLn != nil, upstream, mode, len(intel.TelemetryDomains()), len(extra))
+	fmt.Fprintf(os.Stderr, "unphone shield: udp://%s (tcp=%v) -> %s upstream %s (mode=%s, %d telemetry + %d extra rules)\n",
+		listen, tcpLn != nil, sh.UpstreamMode(), upstream, mode, len(intel.TelemetryDomains()), len(extra))
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
@@ -412,17 +415,35 @@ func cmdShield(args []string) error {
 
 func cmdRules(args []string) error {
 	fset := flag.NewFlagSet("rules", flag.ContinueOnError)
-	var format, applyPath string
+	var format, applyPath, removePath string
+	var resolveIPs bool
 	var extra multiFlag
-	fset.StringVar(&format, "format", "hosts", "output format: hosts, pf, nft, or list")
+	fset.StringVar(&format, "format", "hosts", "output format: hosts, pf, nft, dnsmasq, unbound, adguard, or list")
 	fset.Var(&extra, "extra", "additional domain to include (repeatable)")
+	fset.BoolVar(&resolveIPs, "resolve", false, "resolve telemetry domains to IPv4/IPv6 elements for --format nft")
 	fset.StringVar(&applyPath, "apply-hosts", "", "atomically merge hosts block into specified file path")
+	fset.StringVar(&removePath, "remove-hosts", "", "atomically remove managed unphone block from specified hosts file")
 	if err := fset.Parse(args); err != nil {
 		return err
 	}
 
+	if removePath != "" {
+		if err := blocker.RemoveHostsFile(removePath); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "unphone: removed managed block from %s\n", removePath)
+		return nil
+	}
+
 	domains := append(intel.TelemetryDomains(), extra...)
-	out, err := blocker.Render(format, domains)
+	var out string
+	var err error
+	if resolveIPs && strings.EqualFold(format, "nft") {
+		v4, v6 := blocker.ResolveDomains(domains, 1500*time.Millisecond)
+		out, err = blocker.RenderWithResolvedIPs(format, domains, v4, v6)
+	} else {
+		out, err = blocker.Render(format, domains)
+	}
 	if err != nil {
 		return err
 	}
@@ -488,9 +509,21 @@ func cmdTest() error {
 		return errors.New("dns allowlist override failed")
 	}
 
-	// 4. Blocker format rendering.
+	// 4. Blocker format rendering (including nft resolved IPs, dnsmasq, unbound, adguard).
 	if pf, err := blocker.Render("pf", []string{"metrics.apple.com"}); err != nil || !strings.Contains(pf, "metrics.apple.com") {
 		return errors.New("blocker pf render failed")
+	}
+	if nft, err := blocker.RenderWithResolvedIPs("nft", []string{"metrics.apple.com"}, []string{"1.2.3.4"}, nil); err != nil || !strings.Contains(nft, "elements = { 1.2.3.4 }") {
+		return errors.New("blocker nft resolved render failed")
+	}
+	if ub, err := blocker.Render("unbound", []string{"metrics.apple.com"}); err != nil || !strings.Contains(ub, "always_nxdomain") {
+		return errors.New("blocker unbound render failed")
+	}
+	if dm, err := blocker.Render("dnsmasq", []string{"metrics.apple.com"}); err != nil || !strings.Contains(dm, "address=/metrics.apple.com/") {
+		return errors.New("blocker dnsmasq render failed")
+	}
+	if ag, err := blocker.Render("adguard", []string{"metrics.apple.com"}); err != nil || !strings.Contains(ag, "||metrics.apple.com^") {
+		return errors.New("blocker adguard render failed")
 	}
 
 	// 5. Embedded UI + /api/dns handler.
@@ -508,8 +541,8 @@ func cmdTest() error {
 
 	fmt.Printf("ok  intel: %d domain rules (%d telemetry), DoH + label-boundary safe\n", intel.RuleCount(), len(intel.TelemetryDomains()))
 	fmt.Printf("ok  collect: darwin lsof (conns+listeners) and linux /proc/net parsers verified\n")
-	fmt.Printf("ok  dns shield: RFC 1035 UDP/TCP sinkhole + allowlist verified\n")
-	fmt.Printf("ok  blocker: hosts/pf/nft/list generators verified\n")
+	fmt.Printf("ok  dns shield: RFC 1035 UDP/TCP + DoH/DoT sinkhole + allowlist verified\n")
+	fmt.Printf("ok  blocker: hosts/pf/nft(--resolve)/dnsmasq/unbound/adguard/list generators verified\n")
 	fmt.Printf("ok  ui: embedded dashboard, /api/audit, and /api/dns verified\n")
 	fmt.Printf("ok  elapsed: %s\n", time.Since(start).Round(time.Microsecond))
 	return nil

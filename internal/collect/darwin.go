@@ -18,10 +18,11 @@ func collectDarwinFull() ([]Connection, []Listener, error) {
 		}
 	}
 	conns, listeners := ParseLsofFieldOutputFull(out)
-	binPaths := darwinProcessPaths()
+	procMeta := darwinProcessMeta()
 	for i := range conns {
-		if p, ok := binPaths[conns[i].PID]; ok {
-			conns[i].BinaryPath = p
+		if m, ok := procMeta[conns[i].PID]; ok {
+			conns[i].BinaryPath = m.path
+			conns[i].PPID = m.ppid
 		}
 	}
 	return conns, listeners, nil
@@ -183,24 +184,36 @@ func splitLsofName(name string) (localAddr, remIP string, remPort int, ok bool) 
 	return localAddr, remIP, port, true
 }
 
-func darwinProcessPaths() map[int]string {
-	out, err := exec.Command("ps", "-axo", "pid=,comm=").Output()
+type darwinProc struct {
+	ppid int
+	path string
+}
+
+func darwinProcessMeta() map[int]darwinProc {
+	out, err := exec.Command("ps", "-axo", "pid=,ppid=,comm=").Output()
 	if err != nil {
 		return nil
 	}
-	m := make(map[int]string)
+	m := make(map[int]darwinProc)
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
-		pidStr, path, ok := strings.Cut(line, " ")
+		pidStr, rest, ok := strings.Cut(line, " ")
 		if !ok {
 			continue
 		}
-		if pid, err := strconv.Atoi(strings.TrimSpace(pidStr)); err == nil {
-			m[pid] = strings.TrimSpace(path)
+		rest = strings.TrimSpace(rest)
+		ppidStr, path, ok := strings.Cut(rest, " ")
+		if !ok {
+			continue
+		}
+		pid, err1 := strconv.Atoi(strings.TrimSpace(pidStr))
+		ppid, err2 := strconv.Atoi(strings.TrimSpace(ppidStr))
+		if err1 == nil && err2 == nil {
+			m[pid] = darwinProc{ppid: ppid, path: strings.TrimSpace(path)}
 		}
 	}
 	return m

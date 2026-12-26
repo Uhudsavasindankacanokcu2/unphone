@@ -2,12 +2,15 @@ package dns
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -41,6 +44,7 @@ type Stats struct {
 	TotalQueries   int64         `json:"total_queries"`
 	BlockedQueries int64         `json:"blocked_queries"`
 	CacheHits      int64         `json:"cache_hits"`
+	UpstreamMode   string        `json:"upstream_mode,omitempty"`
 	TopBlocked     []DomainCount `json:"top_blocked,omitempty"`
 	Recent         []Event       `json:"recent,omitempty"`
 }
@@ -58,10 +62,13 @@ type cacheItem struct {
 
 // Sinkhole is a zero-dependency RFC 1035 UDP/TCP DNS forwarder and telemetry blocker.
 type Sinkhole struct {
-	upstream   string
-	mode       string // "zero" or "nxdomain"
-	extraBlock map[string]bool
-	allowlist  map[string]bool
+	upstream     string
+	upstreamMode string // "udp", "doh", or "dot"
+	mode         string // "zero" or "nxdomain"
+	extraBlock   map[string]bool
+	allowlist    map[string]bool
+	httpClient   *http.Client
+	tlsConfig    *tls.Config
 
 	total   atomic.Int64
 	blocked atomic.Int64
@@ -79,10 +86,20 @@ type Sinkhole struct {
 }
 
 // NewSinkhole constructs a DNS sinkhole forwarding allowed queries to upstream.
+// Supported upstreams: plain "host:port" (UDP with TC=1 TCP fallback),
+// "https://..." (DNS-over-HTTPS RFC 8484), or "tls://host[:port]" (DNS-over-TLS RFC 7858).
 // mode must be "zero" (0.0.0.0 / ::) or "nxdomain".
 func NewSinkhole(upstream, mode string, extraDomains []string) *Sinkhole {
 	if upstream == "" {
 		upstream = "1.1.1.1:53"
+	}
+	upMode := "udp"
+	lowUp := strings.ToLower(upstream)
+	switch {
+	case strings.HasPrefix(lowUp, "https://"):
+		upMode = "doh"
+	case strings.HasPrefix(lowUp, "tls://"):
+		upMode = "dot"
 	}
 	if mode != "nxdomain" {
 		mode = "zero"
@@ -95,16 +112,23 @@ func NewSinkhole(upstream, mode string, extraDomains []string) *Sinkhole {
 		}
 	}
 	return &Sinkhole{
-		upstream:   upstream,
-		mode:       mode,
-		extraBlock: extra,
-		allowlist:  make(map[string]bool),
-		counts:     make(map[string]int64),
-		cache:      make(map[string]cacheItem),
-		events:     make([]Event, 128),
-		evCap:      128,
-		timeout:    2 * time.Second,
+		upstream:     upstream,
+		upstreamMode: upMode,
+		mode:         mode,
+		extraBlock:   extra,
+		allowlist:    make(map[string]bool),
+		httpClient:   &http.Client{Timeout: 3 * time.Second},
+		counts:       make(map[string]int64),
+		cache:        make(map[string]cacheItem),
+		events:       make([]Event, 128),
+		evCap:        128,
+		timeout:      2 * time.Second,
 	}
+}
+
+// UpstreamMode returns the configured forwarding protocol ("udp", "doh", or "dot").
+func (s *Sinkhole) UpstreamMode() string {
+	return s.upstreamMode
 }
 
 // SetAllowlist configures domains (and their subdomains) that bypass blocking.
@@ -256,6 +280,7 @@ func (s *Sinkhole) Stats() Stats {
 		TotalQueries:   s.total.Load(),
 		BlockedQueries: s.blocked.Load(),
 		CacheHits:      s.hits.Load(),
+		UpstreamMode:   s.upstreamMode,
 		TopBlocked:     top,
 		Recent:         recent,
 	}
@@ -361,15 +386,23 @@ func (s *Sinkhole) HandlePacket(query []byte, client string) []byte {
 	}
 	s.mu.Unlock()
 
-	resp, err := s.forwardUDP(query)
-	if err != nil {
-		return buildServFail(query, qend)
-	}
-	// If upstream set TC (truncated) bit, retry over TCP.
-	if len(resp) >= 12 && (resp[2]&0x02) != 0 {
-		if tcpResp, terr := s.forwardTCP(query); terr == nil && len(tcpResp) >= 12 {
-			resp = tcpResp
+	var resp []byte
+	var fwdErr error
+	switch s.upstreamMode {
+	case "doh":
+		resp, fwdErr = s.forwardDoH(query)
+	case "dot":
+		resp, fwdErr = s.forwardDoT(query)
+	default:
+		resp, fwdErr = s.forwardUDP(query)
+		if fwdErr == nil && len(resp) >= 12 && (resp[2]&0x02) != 0 {
+			if tcpResp, terr := s.forwardTCP(query); terr == nil && len(tcpResp) >= 12 {
+				resp = tcpResp
+			}
 		}
+	}
+	if fwdErr != nil {
+		return buildServFail(query, qend)
 	}
 
 	if len(resp) >= 12 {
@@ -428,6 +461,91 @@ func (s *Sinkhole) forwardTCP(query []byte) ([]byte, error) {
 		return nil, err
 	}
 	return resp, nil
+}
+
+func (s *Sinkhole) forwardDoH(query []byte) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodPost, s.upstream, bytes.NewReader(query))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/dns-message")
+	req.Header.Set("Accept", "application/dns-message")
+	client := s.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: 3 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("doh upstream returned %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) < 12 {
+		return nil, errors.New("doh response too short")
+	}
+	return body, nil
+}
+
+func (s *Sinkhole) forwardDoT(query []byte) ([]byte, error) {
+	target := strings.TrimPrefix(strings.TrimPrefix(s.upstream, "tls://"), "TLS://")
+	host, port, err := net.SplitHostPort(target)
+	if err != nil {
+		host = target
+		port = "853"
+	}
+	serverName := dotServerName(host)
+	var cfg *tls.Config
+	if s.tlsConfig != nil {
+		cfg = s.tlsConfig.Clone()
+		if cfg.ServerName == "" {
+			cfg.ServerName = serverName
+		}
+	} else {
+		cfg = &tls.Config{ServerName: serverName, MinVersion: tls.VersionTLS12}
+	}
+	dialer := &net.Dialer{Timeout: s.timeout}
+	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(host, port), cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(s.timeout + time.Second))
+	var lenBuf [2]byte
+	binary.BigEndian.PutUint16(lenBuf[:], uint16(len(query)))
+	if _, err := conn.Write(append(lenBuf[:], query...)); err != nil {
+		return nil, err
+	}
+	if _, err := io.ReadFull(conn, lenBuf[:]); err != nil {
+		return nil, err
+	}
+	rlen := int(binary.BigEndian.Uint16(lenBuf[:]))
+	if rlen < 12 || rlen > 65535 {
+		return nil, errors.New("invalid upstream dot dns length")
+	}
+	resp := make([]byte, rlen)
+	if _, err := io.ReadFull(conn, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+func dotServerName(host string) string {
+	switch host {
+	case "1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001":
+		return "cloudflare-dns.com"
+	case "9.9.9.9", "149.112.112.112":
+		return "dns.quad9.net"
+	case "8.8.8.8", "8.8.4.4":
+		return "dns.google"
+	default:
+		return host
+	}
 }
 
 func extractMinTTL(pkt []byte) time.Duration {

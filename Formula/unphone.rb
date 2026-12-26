@@ -1,7 +1,7 @@
 class Unphone < Formula
   desc "Live egress monitor, telemetry snitch, and local DNS sinkhole"
   homepage "https://github.com/Uhudsavasindankacanokcu2/unphone"
-  version "1.1.0"
+  version "1.2.0"
   license "MIT"
 
   on_macos do
