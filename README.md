@@ -22,8 +22,8 @@ Outbound socket monitor, telemetry classifier, and local DNS sinkhole supporting
 
 - **Socket, listener & persistence audit (`audit`, `watch`, `top`):** reads active TCP/UDP sockets and LAN-exposed listeners on macOS (`lsof`, `ps`, cached `codesign` Authority/Team ID) and Linux (`/proc/net/*`, `/proc/<pid>/{fd,stat,exe}`), plus `LaunchAgents`/`LaunchDaemons` and systemd units with binary-existence and suspicious-path checks.
 - **Offline classifier (`check`):** 307 label-boundary-safe domain rules (255 telemetry) covering OS, browser, SaaS, dev-tool, ad-network, and smart-TV ACR endpoints plus DNS-over-HTTPS bypass resolvers. Measured `BenchmarkClassify`: 81.28 ns/op (1 alloc) on Apple M2.
-- **Encrypted local DNS sinkhole (`shield`):** RFC 1035 UDP/TCP forwarder (`zero` or `nxdomain` mode) with `--upstream https://...` (DoH) or `--upstream tls://...` (DoT), real minimum-TTL caching, `--allow` overrides, hosts/plain `--blocklist` files, optional JSONL `--log`, and integrated `--ui`.
-- **Reversible exporters (`rules`):** outputs `/etc/hosts` (atomic `--apply-hosts` / `--remove-hosts` with `.unphone.bak`), macOS `pf`, Linux `nftables` (`--resolve` populates `blocked_v4`/`blocked_v6`), `dnsmasq`, `unbound`, `adguard`, `sing-box` JSON rule-sets, `clash` / Mihomo YAML rule-providers, and plain domain lists.
+- **Encrypted local DNS sinkhole (`shield`):** RFC 1035 UDP/TCP forwarder (`zero` or `nxdomain` mode) with `--upstream https://...` (DoH) or `--upstream tls://...` (DoT), first-party CNAME-cloaking unmasking on upstream answers, real minimum-TTL caching, `--allow` overrides, hosts/plain `--blocklist` files, optional JSONL `--log`, and integrated `--ui`.
+- **Reversible exporters (`rules`):** outputs `/etc/hosts` (atomic `--apply-hosts` / `--remove-hosts` with `.unphone.bak`), macOS `pf`, Linux `nftables` (`--resolve` populates `blocked_v4`/`blocked_v6`), `dnsmasq`, `unbound`, `adguard`, `sing-box` JSON rule-sets, `clash` / Mihomo YAML rule-providers, Little Snitch `.lsrules` JSON rule groups, and plain domain lists.
 - **Local posture check (`doctor`):** reports system DNS servers (`/etc/resolv.conf` and `scutil --dns` on macOS), whether an `# BEGIN UNPHONE` block is installed in `/etc/hosts`, active DoH socket count, and whether `:5353` / `:7777` are listening.
 
 <p align="center">
@@ -58,6 +58,7 @@ unphone shield --listen 127.0.0.1:5353 --upstream tls://1.1.1.1:853
 unphone rules --format nft --resolve > unphone.nft
 unphone rules --format sing-box > unphone.json
 unphone rules --format clash > unphone.yaml
+unphone rules --format lsrules > unphone.lsrules
 unphone rules --remove-hosts /etc/hosts
 unphone check vortex.data.microsoft.com
 unphone test

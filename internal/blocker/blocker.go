@@ -18,7 +18,7 @@ const (
 )
 
 // Render renders a deterministic blocklist in the requested format:
-// hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, or list.
+// hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, lsrules, or list.
 func Render(format string, domains []string) (string, error) {
 	return RenderWithResolvedIPs(format, domains, nil, nil)
 }
@@ -132,11 +132,41 @@ func RenderWithResolvedIPs(format string, domains []string, v4, v6 []string) (st
 		}
 		return b.String(), nil
 
+	case "lsrules", "littlesnitch":
+		payload := struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Rules       []struct {
+				Action        string   `json:"action"`
+				Process       string   `json:"process"`
+				RemoteDomains []string `json:"remote-domains"`
+			} `json:"rules"`
+		}{
+			Name:        "unphone Telemetry Blocklist",
+			Description: "Telemetry and tracker domains exported by unphone",
+			Rules: []struct {
+				Action        string   `json:"action"`
+				Process       string   `json:"process"`
+				RemoteDomains []string `json:"remote-domains"`
+			}{
+				{
+					Action:        "deny",
+					Process:       "any",
+					RemoteDomains: clean,
+				},
+			},
+		}
+		buf, err := json.MarshalIndent(payload, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(buf) + "\n", nil
+
 	case "list":
 		return strings.Join(clean, "\n") + "\n", nil
 
 	default:
-		return "", fmt.Errorf("unsupported format %q (expected hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, or list)", format)
+		return "", fmt.Errorf("unsupported format %q (expected hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, lsrules, or list)", format)
 	}
 }
 

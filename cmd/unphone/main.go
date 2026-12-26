@@ -38,7 +38,7 @@ Usage:
   unphone top [--interval 2s] [--category cat]         Live terminal monitor of outbound sockets
   unphone ui [--listen 127.0.0.1:7777]                 Open local zero-CDN topology dashboard
   unphone shield [flags]                               Run local UDP/TCP DNS sinkhole (+ DoH/DoT upstream)
-  unphone rules [--format fmt] [--resolve]             Export reversible blocklist rules (hosts/pf/nft/dnsmasq/unbound/adguard/sing-box/clash)
+  unphone rules [--format fmt] [--resolve]             Export reversible blocklist rules (hosts/pf/nft/dnsmasq/unbound/adguard/sing-box/clash/lsrules)
   unphone doctor [--json]                              Check system DNS, /etc/hosts block, DoH sockets, and local ports
   unphone check <domain|ip>                            Classify a single domain or IP
   unphone test                                         Run offline self-verification suite
@@ -418,8 +418,8 @@ func cmdShield(args []string) error {
 	go func() {
 		<-sigCh
 		st := sh.Stats()
-		fmt.Fprintf(os.Stderr, "\nunphone shield: %d queries, %d blocked, %d cache hits\n",
-			st.TotalQueries, st.BlockedQueries, st.CacheHits)
+		fmt.Fprintf(os.Stderr, "\nunphone shield: %d queries, %d blocked (%d cname-cloaked), %d cache hits\n",
+			st.TotalQueries, st.BlockedQueries, st.CNAMEBlocked, st.CacheHits)
 		if tcpLn != nil {
 			_ = tcpLn.Close()
 		}
@@ -433,7 +433,7 @@ func cmdRules(args []string) error {
 	var format, applyPath, removePath string
 	var resolveIPs bool
 	var extra multiFlag
-	fset.StringVar(&format, "format", "hosts", "output format: hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, or list")
+	fset.StringVar(&format, "format", "hosts", "output format: hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, lsrules, or list")
 	fset.Var(&extra, "extra", "additional domain to include (repeatable)")
 	fset.BoolVar(&resolveIPs, "resolve", false, "resolve telemetry domains to IPv4/IPv6 elements for --format nft")
 	fset.StringVar(&applyPath, "apply-hosts", "", "atomically merge hosts block into specified file path")
@@ -676,6 +676,22 @@ func cmdTest() error {
 	if cl, err := blocker.Render("clash", []string{"metrics.apple.com"}); err != nil || !strings.Contains(cl, "+.metrics.apple.com") {
 		return errors.New("blocker clash render failed")
 	}
+	if ls, err := blocker.Render("lsrules", []string{"metrics.apple.com"}); err != nil || !strings.Contains(ls, `"remote-domains"`) {
+		return errors.New("blocker lsrules render failed")
+	}
+
+	// 4b. Verify CNAME cloaking answer inspection.
+	cnamePkt := dns.BuildQuery(0x99, "t.firstparty.example", dns.TypeA)
+	cnamePkt[2] = 0x81
+	cnamePkt[3] = 0x80
+	cnamePkt[7] = 1
+	cnameRdata := []byte{2, 'o', '1', 6, 'i', 'n', 'g', 'e', 's', 't', 6, 's', 'e', 'n', 't', 'r', 'y', 2, 'i', 'o', 0}
+	cnamePkt = append(cnamePkt, 0xC0, 0x0C, 0, 5, 0, 1, 0, 0, 0, 60, 0, byte(len(cnameRdata)))
+	cnamePkt = append(cnamePkt, cnameRdata...)
+	cnames := dns.InspectAnswerCNAMEs(cnamePkt)
+	if len(cnames) != 1 || cnames[0] != "o1.ingest.sentry.io" {
+		return errors.New("dns cname-cloaking inspection failed")
+	}
 
 	// 5. Embedded UI + /api/dns handler.
 	h := ui.NewHandlerWithDNS(func() (audit.Report, error) { return audit.Build(nil, nil), nil }, sh.Stats)
@@ -692,8 +708,8 @@ func cmdTest() error {
 
 	fmt.Printf("ok  intel: %d domain rules (%d telemetry), DoH + label-boundary safe\n", intel.RuleCount(), len(intel.TelemetryDomains()))
 	fmt.Printf("ok  collect: darwin lsof (conns+listeners) and linux /proc/net parsers verified\n")
-	fmt.Printf("ok  dns shield: RFC 1035 UDP/TCP + DoH/DoT sinkhole + allowlist verified\n")
-	fmt.Printf("ok  blocker: hosts/pf/nft(--resolve)/dnsmasq/unbound/adguard/sing-box/clash/list generators verified\n")
+	fmt.Printf("ok  dns shield: RFC 1035 UDP/TCP + DoH/DoT sinkhole + CNAME-cloaking unmask verified\n")
+	fmt.Printf("ok  blocker: hosts/pf/nft(--resolve)/dnsmasq/unbound/adguard/sing-box/clash/lsrules/list verified\n")
 	fmt.Printf("ok  ui: embedded dashboard, /api/audit, and /api/dns verified\n")
 	fmt.Printf("ok  elapsed: %s\n", time.Since(start).Round(time.Microsecond))
 	return nil

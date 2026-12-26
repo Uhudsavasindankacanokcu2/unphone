@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0 - 2026-12-26
+
+- Added first-party DNS CNAME-cloaking unmasking in `unphone shield` (`dns.InspectAnswerCNAMEs`): upstream UDP/TCP/DoH/DoT answers whose CNAME chains resolve into blocked telemetry domains are sinkholed, recorded with `cname-cloak:<rule>` and `cname_blocked` stats, and never cached unless the queried domain is explicitly allowlisted.
+- Added Little Snitch `.lsrules` Rule Group JSON exporter (`unphone rules --format lsrules`).
+
 ## 1.3.0 - 2026-12-26
 
 - Added `sing-box` (v1.8+ headless rule-set JSON) and `clash` (Clash/Mihomo domain rule-provider YAML) formats to `unphone rules`.

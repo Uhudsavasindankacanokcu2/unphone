@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -235,5 +236,77 @@ func TestSinkholeDoHAndDoT(t *testing.T) {
 	respT := shDoT.HandlePacket(BuildQuery(0x22, "example.org", TypeA), "127.0.0.1:9001")
 	if got := net.IP(respT[len(respT)-4:]).String(); got != "203.0.113.10" {
 		t.Fatalf("expected DoT reply 203.0.113.10, got %s", got)
+	}
+}
+
+func encodeWireName(domain string) []byte {
+	var out []byte
+	for _, label := range strings.Split(strings.TrimSuffix(domain, "."), ".") {
+		if label == "" {
+			continue
+		}
+		out = append(out, byte(len(label)))
+		out = append(out, label...)
+	}
+	return append(out, 0)
+}
+
+func TestSinkholeCNAMECloakingUnmask(t *testing.T) {
+	// Mock upstream returning:
+	//   metrics.firstparty.example IN CNAME o1.ingest.sentry.io
+	//   o1.ingest.sentry.io        IN A     198.51.100.9
+	upConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upConn.Close()
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, addr, err := upConn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			q := buf[:n]
+			resp := make([]byte, n)
+			copy(resp, q)
+			resp[2] = 0x81
+			resp[3] = 0x80
+			binary.BigEndian.PutUint16(resp[6:8], 2) // ANCOUNT=2
+			cnameRdata := encodeWireName("o1.ingest.sentry.io")
+			// Answer 1: CNAME pointing to o1.ingest.sentry.io
+			resp = append(resp, 0xC0, 0x0C, 0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 60)
+			resp = append(resp, byte(len(cnameRdata)>>8), byte(len(cnameRdata)))
+			cnameOffset := len(resp)
+			resp = append(resp, cnameRdata...)
+			// Answer 2: A record for the CNAME target using a compression pointer
+			resp = append(resp, 0xC0|byte(cnameOffset>>8), byte(cnameOffset&0xFF))
+			resp = append(resp, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 60, 0x00, 0x04, 198, 51, 100, 9)
+			_, _ = upConn.WriteTo(resp, addr)
+		}
+	}()
+
+	sh := NewSinkhole(upConn.LocalAddr().String(), "zero", nil)
+
+	// 1. First-party CNAME cloaked to sentry.io must be sinkholed to 0.0.0.0 and not cached.
+	q1 := BuildQuery(0x101, "cdn.firstparty.example", TypeA)
+	resp1 := sh.HandlePacket(q1, "127.0.0.1:50000")
+	if len(resp1) < 4 || net.IP(resp1[len(resp1)-4:]).String() != "0.0.0.0" {
+		t.Fatalf("expected CNAME-cloaked domain sinkholed to 0.0.0.0, got %x", resp1)
+	}
+	st := sh.Stats()
+	if st.CNAMEBlocked != 1 || st.BlockedQueries != 1 {
+		t.Fatalf("expected CNAMEBlocked=1 BlockedQueries=1, got %+v", st)
+	}
+	if len(st.Recent) == 0 || !st.Recent[len(st.Recent)-1].Blocked || !strings.HasPrefix(st.Recent[len(st.Recent)-1].Rule, "cname-cloak:") {
+		t.Fatalf("expected cname-cloak event rule, got %+v", st.Recent)
+	}
+
+	// 2. Explicitly allowlisting the queried first-party domain bypasses CNAME cloaking block.
+	sh.SetAllowlist([]string{"cdn.firstparty.example"})
+	q2 := BuildQuery(0x102, "cdn.firstparty.example", TypeA)
+	resp2 := sh.HandlePacket(q2, "127.0.0.1:50001")
+	if len(resp2) < 4 || net.IP(resp2[len(resp2)-4:]).String() != "198.51.100.9" {
+		t.Fatalf("expected allowlisted domain to resolve upstream 198.51.100.9, got %s", net.IP(resp2[len(resp2)-4:]).String())
 	}
 }

@@ -46,6 +46,25 @@ func TestRenderFormats(t *testing.T) {
 	if err != nil || !strings.Contains(clash, "payload:\n  - '+.a.telemetry.test'\n  - '+.b.telemetry.test'\n") {
 		t.Fatalf("unexpected clash output: err=%v out=%s", err, clash)
 	}
+	ls, err := Render("lsrules", domains)
+	if err != nil {
+		t.Fatalf("lsrules error: %v", err)
+	}
+	var lsParsed struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Rules       []struct {
+			Action        string   `json:"action"`
+			Process       string   `json:"process"`
+			RemoteDomains []string `json:"remote-domains"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal([]byte(ls), &lsParsed); err != nil {
+		t.Fatalf("invalid lsrules JSON: %v\n%s", err, ls)
+	}
+	if lsParsed.Name == "" || len(lsParsed.Rules) != 1 || lsParsed.Rules[0].Action != "deny" || lsParsed.Rules[0].Process != "any" || len(lsParsed.Rules[0].RemoteDomains) != 2 {
+		t.Fatalf("unexpected lsrules payload: %+v", lsParsed)
+	}
 }
 
 func TestHostsMergeApplyRollback(t *testing.T) {

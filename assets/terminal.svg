@@ -1,37 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 608" width="920" height="608">
-  <rect x="1" y="1" width="918" height="606" rx="12" fill="#091314" stroke="#183a39" stroke-width="1.5"/>
-  <rect x="1" y="1" width="918" height="38" rx="12" fill="#0e1e20"/>
-  <rect x="1" y="27" width="918" height="12" fill="#0e1e20"/>
-  <line x1="1" y1="39" x2="919" y2="39" stroke="#183a39" stroke-width="1"/>
-  <rect x="18" y="13" width="12" height="12" rx="3" fill="#14B8A6" opacity="0.85"/>
-  <text x="40" y="24" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12">unphone test + doctor + sing-box export</text>
-  <text x="898" y="24" text-anchor="end" fill="#14B8A6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" opacity="0.8">unphone</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 488" width="920" height="488">
+  <rect x="1" y="1" width="918" height="486" rx="12" fill="#0b1219" stroke="#1e3a52" stroke-width="1.5"/>
+  <rect x="1" y="1" width="918" height="38" rx="12" fill="#111c27"/>
+  <rect x="1" y="27" width="918" height="12" fill="#111c27"/>
+  <line x1="1" y1="39" x2="919" y2="39" stroke="#1e3a52" stroke-width="1"/>
+  <rect x="18" y="13" width="12" height="12" rx="3" fill="#0EA5E9" opacity="0.85"/>
+  <text x="40" y="24" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12">unphone v1.4.0  ·  CNAME-cloaking unmask + Little Snitch .lsrules</text>
+  <text x="898" y="24" text-anchor="end" fill="#0EA5E9" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" opacity="0.85">unphone</text>
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve">
-    <text x="26" y="64" fill="#2DD4BF" font-weight="700">$ unphone test</text>
-    <text x="26" y="84" fill="#4ADE80">ok  intel: 307 domain rules (255 telemetry), DoH + label-boundary safe</text>
-    <text x="26" y="104" fill="#CBD5E1">ok  collect: darwin lsof (conns+listeners) and linux /proc/net parsers verified</text>
-    <text x="26" y="124" fill="#4ADE80">ok  dns shield: RFC 1035 UDP/TCP + DoH/DoT sinkhole + allowlist verified</text>
-    <text x="26" y="144" fill="#CBD5E1">ok  blocker: hosts/pf/nft(--resolve)/dnsmasq/unbound/adguard/sing-box/clash/list generators verified</text>
-    <text x="26" y="164" fill="#CBD5E1">ok  ui: embedded dashboard, /api/audit, and /api/dns verified</text>
-    <text x="26" y="184" fill="#94A3B8">ok  elapsed: 16.736ms</text>
-    <text x="26" y="204" fill=""></text>
-    <text x="26" y="224" fill="#2DD4BF" font-weight="700">$ unphone doctor</text>
-    <text x="26" y="244" fill="#E2E8F0" font-weight="700">unphone doctor (darwin)</text>
-    <text x="26" y="264" fill="#E2E8F0">  system dns:      192.168.1.1, 1.1.1.1</text>
-    <text x="26" y="284" fill="#E2E8F0">  hosts block:     not installed</text>
-    <text x="26" y="304" fill="#E2E8F0">  doh sockets:     0</text>
-    <text x="26" y="324" fill="#E2E8F0">  shield :5353:    stopped</text>
-    <text x="26" y="344" fill="#E2E8F0">  ui :7777:        stopped</text>
-    <text x="26" y="364" fill=""></text>
-    <text x="26" y="384" fill="#2DD4BF" font-weight="700">$ unphone rules --format sing-box | head -n 9</text>
-    <text x="26" y="404" fill="#5EEAD4">{</text>
-    <text x="26" y="424" fill="#5EEAD4">  "version": 1,</text>
-    <text x="26" y="444" fill="#5EEAD4">  "rules": [</text>
-    <text x="26" y="464" fill="#5EEAD4">    {</text>
-    <text x="26" y="484" fill="#5EEAD4">      "domain_suffix": [</text>
-    <text x="26" y="504" fill="#5EEAD4">        "2o7.net",</text>
-    <text x="26" y="524" fill="#5EEAD4">        "adeventtracker.spotify.com",</text>
-    <text x="26" y="544" fill="#5EEAD4">        "adform.net",</text>
-    <text x="26" y="564" fill="#5EEAD4">        "adjust.com",</text>
+    <text x="26" y="64" fill="#38BDF8" font-weight="700">$ unphone test</text>
+    <text x="26" y="84" fill="#7DD3FC">ok  intel: 307 domain rules (255 telemetry), DoH + label-boundary safe</text>
+    <text x="26" y="104" fill="#7DD3FC">ok  collect: darwin lsof (conns+listeners) and linux /proc/net parsers verified</text>
+    <text x="26" y="124" fill="#7DD3FC">ok  dns shield: RFC 1035 UDP/TCP + DoH/DoT sinkhole + CNAME-cloaking unmask verified</text>
+    <text x="26" y="144" fill="#7DD3FC">ok  blocker: hosts/pf/nft(--resolve)/dnsmasq/unbound/adguard/sing-box/clash/lsrules/list verified</text>
+    <text x="26" y="164" fill="#7DD3FC">ok  ui: embedded dashboard, /api/audit, and /api/dns verified</text>
+    <text x="26" y="184" fill="#94A3B8">ok  elapsed: 9.851ms</text>
+    <text x="26" y="204" fill="#CBD5E1"></text>
+    <text x="26" y="224" fill="#38BDF8" font-weight="700">$ unphone rules --format lsrules | head -n 11</text>
+    <text x="26" y="244" fill="#CBD5E1">{</text>
+    <text x="26" y="264" fill="#CBD5E1">  &quot;name&quot;: &quot;unphone Telemetry Blocklist&quot;,</text>
+    <text x="26" y="284" fill="#CBD5E1">  &quot;description&quot;: &quot;Telemetry and tracker domains exported by unphone&quot;,</text>
+    <text x="26" y="304" fill="#CBD5E1">  &quot;rules&quot;: [</text>
+    <text x="26" y="324" fill="#CBD5E1">    {</text>
+    <text x="26" y="344" fill="#7DD3FC">      &quot;action&quot;: &quot;deny&quot;,</text>
+    <text x="26" y="364" fill="#CBD5E1">      &quot;process&quot;: &quot;any&quot;,</text>
+    <text x="26" y="384" fill="#7DD3FC" font-weight="700">      &quot;remote-domains&quot;: [</text>
+    <text x="26" y="404" fill="#CBD5E1">        &quot;2o7.net&quot;,</text>
+    <text x="26" y="424" fill="#CBD5E1">        &quot;adeventtracker.spotify.com&quot;,</text>
+    <text x="26" y="444" fill="#CBD5E1">        &quot;adform.net&quot;,</text>
   </g>
 </svg>

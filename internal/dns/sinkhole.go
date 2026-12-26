@@ -43,6 +43,7 @@ type Event struct {
 type Stats struct {
 	TotalQueries   int64         `json:"total_queries"`
 	BlockedQueries int64         `json:"blocked_queries"`
+	CNAMEBlocked   int64         `json:"cname_blocked"`
 	CacheHits      int64         `json:"cache_hits"`
 	UpstreamMode   string        `json:"upstream_mode,omitempty"`
 	TopBlocked     []DomainCount `json:"top_blocked,omitempty"`
@@ -70,9 +71,10 @@ type Sinkhole struct {
 	httpClient   *http.Client
 	tlsConfig    *tls.Config
 
-	total   atomic.Int64
-	blocked atomic.Int64
-	hits    atomic.Int64
+	total        atomic.Int64
+	blocked      atomic.Int64
+	cnameBlocked atomic.Int64
+	hits         atomic.Int64
 
 	mu      sync.Mutex
 	counts  map[string]int64
@@ -205,6 +207,17 @@ func LoadBlocklistFile(path string) ([]string, error) {
 	return out, sc.Err()
 }
 
+func (s *Sinkhole) isAllowlisted(domain string) bool {
+	d := normalizeDomain(domain)
+	if d == "" {
+		return false
+	}
+	s.mu.Lock()
+	allowed := matchDomainMap(d, s.allowlist)
+	s.mu.Unlock()
+	return allowed
+}
+
 // ShouldBlock checks allowlist first, then extraBlock and built-in telemetry rules.
 func (s *Sinkhole) ShouldBlock(domain string) (bool, intel.Info) {
 	d := normalizeDomain(domain)
@@ -279,6 +292,7 @@ func (s *Sinkhole) Stats() Stats {
 	return Stats{
 		TotalQueries:   s.total.Load(),
 		BlockedQueries: s.blocked.Load(),
+		CNAMEBlocked:   s.cnameBlocked.Load(),
 		CacheHits:      s.hits.Load(),
 		UpstreamMode:   s.upstreamMode,
 		TopBlocked:     top,
@@ -344,8 +358,9 @@ func (s *Sinkhole) ServeTCP(ln net.Listener) error {
 	}
 }
 
-// HandlePacket parses a raw DNS query, blocks telemetry domains locally, or
-// forwards allowed queries upstream (with TCP fallback on TC=1) and caches by real TTL.
+// HandlePacket parses a raw DNS query, blocks telemetry domains locally,
+// forwards allowed queries upstream (with TCP fallback on TC=1), unmasks
+// first-party CNAME cloaking in upstream answers, and caches clean replies by TTL.
 func (s *Sinkhole) HandlePacket(query []byte, client string) []byte {
 	domain, qtype, qend, err := ParseQuestion(query)
 	if err != nil {
@@ -354,17 +369,16 @@ func (s *Sinkhole) HandlePacket(query []byte, client string) []byte {
 
 	s.total.Add(1)
 	block, info := s.ShouldBlock(domain)
-	s.recordEvent(Event{
-		Timestamp: time.Now().UTC(),
-		Domain:    domain,
-		QType:     qtype,
-		Blocked:   block,
-		Vendor:    info.Vendor,
-		Rule:      info.Rule,
-		Client:    client,
-	})
-
 	if block {
+		s.recordEvent(Event{
+			Timestamp: time.Now().UTC(),
+			Domain:    domain,
+			QType:     qtype,
+			Blocked:   true,
+			Vendor:    info.Vendor,
+			Rule:      info.Rule,
+			Client:    client,
+		})
 		s.blocked.Add(1)
 		s.mu.Lock()
 		s.counts[domain]++
@@ -382,6 +396,15 @@ func (s *Sinkhole) HandlePacket(query []byte, client string) []byte {
 		cached[1] = query[1]
 		s.mu.Unlock()
 		s.hits.Add(1)
+		s.recordEvent(Event{
+			Timestamp: time.Now().UTC(),
+			Domain:    domain,
+			QType:     qtype,
+			Blocked:   false,
+			Vendor:    info.Vendor,
+			Rule:      info.Rule,
+			Client:    client,
+		})
 		return cached
 	}
 	s.mu.Unlock()
@@ -402,8 +425,55 @@ func (s *Sinkhole) HandlePacket(query []byte, client string) []byte {
 		}
 	}
 	if fwdErr != nil {
+		s.recordEvent(Event{
+			Timestamp: time.Now().UTC(),
+			Domain:    domain,
+			QType:     qtype,
+			Blocked:   false,
+			Vendor:    info.Vendor,
+			Rule:      info.Rule,
+			Client:    client,
+		})
 		return buildServFail(query, qend)
 	}
+
+	// Unmask first-party CNAME cloaking (e.g. metrics.site.com -> tracker.vendor.io)
+	// unless the queried domain itself is explicitly allowlisted.
+	if len(resp) >= 12 && !s.isAllowlisted(domain) {
+		for _, target := range InspectAnswerCNAMEs(resp) {
+			if cblock, cinfo := s.ShouldBlock(target); cblock {
+				rule := cinfo.Rule
+				if rule == "" {
+					rule = target
+				}
+				s.blocked.Add(1)
+				s.cnameBlocked.Add(1)
+				s.mu.Lock()
+				s.counts[domain]++
+				s.mu.Unlock()
+				s.recordEvent(Event{
+					Timestamp: time.Now().UTC(),
+					Domain:    domain,
+					QType:     qtype,
+					Blocked:   true,
+					Vendor:    cinfo.Vendor,
+					Rule:      "cname-cloak:" + rule,
+					Client:    client,
+				})
+				return BuildSinkholeResponse(query, qtype, qend, s.mode)
+			}
+		}
+	}
+
+	s.recordEvent(Event{
+		Timestamp: time.Now().UTC(),
+		Domain:    domain,
+		QType:     qtype,
+		Blocked:   false,
+		Vendor:    info.Vendor,
+		Rule:      info.Rule,
+		Client:    client,
+	})
 
 	if len(resp) >= 12 {
 		ttl := extractMinTTL(resp)
@@ -546,6 +616,47 @@ func dotServerName(host string) string {
 	default:
 		return host
 	}
+}
+
+// InspectAnswerCNAMEs extracts all CNAME target domain names from the Answer
+// section of an RFC 1035 DNS response packet (bounded to 32 records).
+func InspectAnswerCNAMEs(pkt []byte) []string {
+	if len(pkt) < 12 {
+		return nil
+	}
+	qd := int(binary.BigEndian.Uint16(pkt[4:6]))
+	an := int(binary.BigEndian.Uint16(pkt[6:8]))
+	pos := 12
+	for i := 0; i < qd; i++ {
+		_, next, err := DecodeName(pkt, pos)
+		if err != nil || next+4 > len(pkt) {
+			return nil
+		}
+		pos = next + 4
+	}
+	var targets []string
+	for i := 0; i < an && i < 32; i++ {
+		_, next, err := DecodeName(pkt, pos)
+		if err != nil || next+10 > len(pkt) {
+			break
+		}
+		rtype := binary.BigEndian.Uint16(pkt[next : next+2])
+		rdlen := int(binary.BigEndian.Uint16(pkt[next+8 : next+10]))
+		rdataStart := next + 10
+		rdataEnd := rdataStart + rdlen
+		if rdataEnd > len(pkt) {
+			break
+		}
+		if rtype == TypeCNAME {
+			if target, _, derr := DecodeName(pkt, rdataStart); derr == nil {
+				if clean := normalizeDomain(target); clean != "" {
+					targets = append(targets, clean)
+				}
+			}
+		}
+		pos = rdataEnd
+	}
+	return targets
 }
 
 func extractMinTTL(pkt []byte) time.Duration {
