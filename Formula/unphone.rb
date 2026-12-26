@@ -7,22 +7,22 @@ class Unphone < Formula
   on_macos do
     on_arm do
       url "https://github.com/Uhudsavasindankacanokcu2/unphone/releases/download/v#{version}/unphone_#{version}_darwin_arm64.tar.gz"
-      sha256 "8ed2e23ea7c99d43b3d3b577ab036de07a6c21055b5386bc3e3e728ff4844d25"
+      sha256 "27e7fad094421d3b0d5d0c9401c7d364f349b866879067024c35035231471be3"
     end
     on_intel do
       url "https://github.com/Uhudsavasindankacanokcu2/unphone/releases/download/v#{version}/unphone_#{version}_darwin_amd64.tar.gz"
-      sha256 "b85fcbcb766256ff24dec2fd372e180a14d53e34e5a9ebf5f1325e51786353d2"
+      sha256 "a88f5c4895f0f2a3c6f1f8e019cf7c081e997620b0301bcaf37ab9c2aa0b693f"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/Uhudsavasindankacanokcu2/unphone/releases/download/v#{version}/unphone_#{version}_linux_arm64.tar.gz"
-      sha256 "2f41af3605cd4d045538b557bcddf957bb6b1c1855024ddf5242f55ec6eef304"
+      sha256 "de326266a8d60c8d63c2cde98a1605ba45f44cb614c8b86b6e7f5e31a1b93a59"
     end
     on_intel do
       url "https://github.com/Uhudsavasindankacanokcu2/unphone/releases/download/v#{version}/unphone_#{version}_linux_amd64.tar.gz"
-      sha256 "fa931d5b410cc6da09625f05cccd357fa46693bb51618e3faed2301bae6c81a7"
+      sha256 "f8f5dff301e440ed18bca54ebcc0f7966aad7d1c1c8d50d74a748f88e2fdeed2"
     end
   end
 
