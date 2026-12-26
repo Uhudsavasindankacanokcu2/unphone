@@ -1,30 +1,28 @@
 # Changelog
 
-## [1.2.1] - 2026-12-26
+## 1.3.0 - 2026-12-26
 
-- **Slow-header DoS hardening:** replaces bare `http.ListenAndServe` calls in `unphone ui` and `unphone shield --ui` with `&http.Server{ReadHeaderTimeout: 10 * time.Second}`, caught while dogfooding `unhack code`.
+- Added `sing-box` (v1.8+ headless rule-set JSON) and `clash` (Clash/Mihomo domain rule-provider YAML) formats to `unphone rules`.
+- Added `unphone doctor [--json]` reporting active system DNS servers (`/etc/resolv.conf` and `scutil --dns`), `/etc/hosts` managed block status and rule count, active DoH sockets, and local `127.0.0.1:5353` / `:7777` listeners.
+- Added `workflow_dispatch` trigger in CI.
 
-## [1.2.0] - 2026-12-26
+## 1.2.1 - 2026-12-26
 
-- **Encrypted DNS upstreams:** `unphone shield` now supports RFC 8484 DNS-over-HTTPS (`https://...`) and RFC 7858 DNS-over-TLS (`tls://...`) forwarding with offline TLS tests.
-- **Live-resolved `nftables` & resolver exports:** adds `unphone rules --format nft --resolve` (populating real `blocked_v4`/`blocked_v6` elements), `dnsmasq`, `unbound`, `adguard`, and `--remove-hosts` rollback CLI flag.
-- **Process provenance:** adds `PPID`, binary path, and cached macOS `codesign` Authority / Team ID enrichment on flagged external connections.
-- **Fuzzing & CI:** adds DNS parser fuzz tests (`FuzzParseQuestion`, `FuzzDecodeName`, `FuzzSinkholeHandlePacket`) and upgrades workflows to Node 24.
+- Replaced bare `http.ListenAndServe` in `unphone ui` and `unphone shield --ui` with `&http.Server{ReadHeaderTimeout: 10 * time.Second}` (caught via `unhack code`).
 
-## v1.1.0 - 2026-12-26
+## 1.2.0 - 2026-12-26
 
-- **DoH detection & 300+ rules:** added `doh` classification for major DNS-over-HTTPS resolvers (domains + well-known resolver IPs) and expanded curated telemetry rules covering OpenTelemetry/Grafana/Honeycomb/Splunk/Elastic, Reddit/Snap/Pinterest/Quora pixels, Windows/Edge/Apple Siri/Spotlight, Raycast/Notion/Figma/Linear/Vercel/Cursor/Windsurf, and Vizio/Sony/Hisense/TCL ACR.
-- **DNS Shield v1.1:** added RFC 1035 DNS-over-TCP serving + `TC=1` upstream TCP fallback, label-boundary-safe `--allow` overrides, hosts/plain `--blocklist` file loader, real minimum RR TTL caching (`15s..300s`), JSONL `--log`, and unified `--ui <addr>` live dashboard.
-- **Listeners, persistence enrichment & drift watch:** inspects LAN-exposed listening sockets (`lsof` `LISTEN` / `/proc/net`), enriches macOS `LaunchAgents`/`LaunchDaemons` and Linux systemd units with `run_at_load`/`keep_alive`/missing-binary/suspicious-path/telemetry flags, and adds `unphone audit --save-baseline/--diff` plus `unphone watch`.
-- **Upgraded dashboard:** live search filter, DoH category filter, Listening Sockets panel, Persistence Agents risk badges, live DNS Shield stats panel (`/api/dns`), and one-click Copy `hosts`/`pf` buttons.
+- Added RFC 8484 DNS-over-HTTPS (`https://...`) and RFC 7858 DNS-over-TLS (`tls://...`) upstreams to `unphone shield`.
+- Added `unphone rules --format nft --resolve`, `dnsmasq`, `unbound`, `adguard`, and `--remove-hosts` rollback flag.
+- Added `PPID`, binary path, and cached macOS `codesign` Authority / Team ID provenance on flagged connections.
+- Added DNS parser fuzz tests (`FuzzParseQuestion`, `FuzzDecodeName`, `FuzzSinkholeHandlePacket`).
 
-## v1.0.0 - 2026-12-26
+## 1.1.0 - 2026-12-26
 
-Initial production release.
+- Added DoH resolver classification (domains + IPs) and expanded offline rules to 300+.
+- Added RFC 1035 DNS-over-TCP serving, `TC=1` upstream fallback, `--allow` overrides, `--blocklist` files, real TTL caching, JSONL `--log`, and `--ui`.
+- Added listening socket auditing, persistence agent enrichment, `audit --save-baseline/--diff`, and `unphone watch`.
 
-- Cross-platform socket collector supporting macOS (`lsof` + `ps` + `LaunchAgents`) and Linux (`/proc/net/{tcp,tcp6,udp,udp6}` + `/proc/<pid>/fd` + systemd user units).
-- Curated offline domain classification database (150+ rules) across telemetry, AI APIs, cloud infrastructure, and local traffic with label-boundary-safe suffix matching.
-- Zero-dependency RFC 1035 UDP DNS forwarder/sinkhole (`unphone shield`) with `zero` and `nxdomain` modes, bounded TTL cache, and compression-pointer loop protection.
-- Reversible blocklist exporter (`unphone rules`) supporting `hosts` (atomic apply + `.unphone.bak`), macOS `pf`, Linux `nftables`, and plain `list` formats.
-- Deterministic 0-100 privacy exposure score (`unphone audit --json|--md`) and live terminal monitor (`unphone top`).
-- Embedded zero-CDN dark-mode web topology dashboard (`unphone ui`).
+## 1.0.0 - 2026-12-26
+
+Initial release: macOS (`lsof`/`ps`/`LaunchAgents`) and Linux (`/proc/net/*`/systemd) socket audit, offline domain classifier, RFC 1035 UDP DNS sinkhole, `hosts`/`pf`/`nft`/`list` exporters, `unphone top`, and embedded dark-mode SVG topology UI.

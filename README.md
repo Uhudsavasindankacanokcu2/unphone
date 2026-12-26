@@ -1,116 +1,72 @@
-# unphone
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
+  <img alt="unphone" src="assets/logo-light.svg" width="460">
+</picture>
 
-Live outbound egress monitor, telemetry snitch, and encrypted local DNS sinkhole (UDP/TCP/DoH/DoT) for macOS and Linux. Single zero-dependency Go binary with an embedded topology dashboard.
+Outbound socket monitor, telemetry classifier, and local DNS sinkhole supporting RFC 8484 DoH and RFC 7858 DoT upstreams on macOS and Linux. Single Go stdlib binary with a zero-CDN topology dashboard.
 
-[![GitHub Stars](https://img.shields.io/github/stars/Uhudsavasindankacanokcu2/unphone?style=flat&logo=github)](https://github.com/Uhudsavasindankacanokcu2/unphone/stargazers)
-[![Downloads](https://img.shields.io/github/downloads/Uhudsavasindankacanokcu2/unphone/total?style=flat)](https://github.com/Uhudsavasindankacanokcu2/unphone/releases)
-[![Release](https://img.shields.io/github/v/release/Uhudsavasindankacanokcu2/unphone?style=flat)](https://github.com/Uhudsavasindankacanokcu2/unphone/releases)
 [![CI](https://github.com/Uhudsavasindankacanokcu2/unphone/actions/workflows/ci.yml/badge.svg)](https://github.com/Uhudsavasindankacanokcu2/unphone/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Uhudsavasindankacanokcu2/unphone?style=flat)](https://github.com/Uhudsavasindankacanokcu2/unphone/releases)
+[![Downloads](https://img.shields.io/github/downloads/Uhudsavasindankacanokcu2/unphone/total?style=flat)](https://github.com/Uhudsavasindankacanokcu2/unphone/releases)
 [![Go](https://img.shields.io/badge/go-1.22%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+[Security advisories](https://github.com/Uhudsavasindankacanokcu2/unphone/security/advisories/new) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+
 <p align="center">
-  <img src="assets/demo.svg" alt="unphone audit and encrypted DoH/DoT DNS sinkhole output" width="840">
+  <img src="assets/terminal.svg" alt="Verbatim unphone test, doctor, and sing-box export output" width="880">
 </p>
 
-## Features
+## What it does
 
-- **Cross-platform socket, listener & provenance audit:** maps active TCP/UDP connections and LAN-exposed listeners back to process names, PPID, binary paths, and (on macOS) cached `codesign` Authority & Team ID on macOS (`lsof`/`ps`/`codesign`) and Linux (`/proc/net/*` + `/proc/<pid>/{fd,stat,exe}`). Audits persistence items (`LaunchAgents`, `LaunchDaemons`, and systemd units) with binary-existence, suspicious-path, and telemetry-keyword checks.
-- **Offline telemetry & DoH classifier:** 300+ label-boundary-safe domain suffix rules covering OS, browser, SaaS, developer-tool, ad-network, and smart-TV ACR telemetry plus DNS-over-HTTPS bypass resolvers (`dns.google`, `cloudflare-dns.com`, `dns.quad9.net`, etc.), AI API providers, and cloud infrastructure.
-- **Zero-dependency DNS sinkhole with DoH & DoT upstream:** `unphone shield` runs an RFC 1035 UDP/TCP DNS forwarder (`zero` or `nxdomain` mode) forwarding allowed queries over plain UDP/TCP (`TC=1` fallback), **DNS-over-HTTPS (`https://...`, RFC 8484)**, or **DNS-over-TLS (`tls://...`, RFC 7858)** with real-TTL caching, `--allow` overrides, hosts/plain `--blocklist` files, optional JSONL `--log`, and integrated `--ui`.
-- **Reversible blocklists for every resolver:** `unphone rules` exports `/etc/hosts` (atomic `--apply-hosts` + `--remove-hosts` rollback with `.unphone.bak`), macOS `pf` anchor rules, **Linux `nftables` with live DNS IP resolution (`--format nft --resolve`)**, `dnsmasq`, `unbound`, `adguard`, or plain lists.
-- **Privacy score, baselines & watch:** transparent 0-100 score (`unphone audit`, `--json`, `--md`), baseline drift comparison (`--save-baseline`, `--diff`), and live `unphone watch` alerts.
-- **Live TUI & embedded Web UI:** `unphone top` for terminal monitoring, `unphone ui` for a zero-CDN dark-mode SVG topology dashboard (`127.0.0.1:7777`) with live search, DoH filter, listeners, agent risk badges, DNS stats, and one-click Copy `hosts`/`pf`.
+- **Socket, listener & persistence audit (`audit`, `watch`, `top`):** reads active TCP/UDP sockets and LAN-exposed listeners on macOS (`lsof`, `ps`, cached `codesign` Authority/Team ID) and Linux (`/proc/net/*`, `/proc/<pid>/{fd,stat,exe}`), plus `LaunchAgents`/`LaunchDaemons` and systemd units with binary-existence and suspicious-path checks.
+- **Offline classifier (`check`):** 307 label-boundary-safe domain rules (255 telemetry) covering OS, browser, SaaS, dev-tool, ad-network, and smart-TV ACR endpoints plus DNS-over-HTTPS bypass resolvers. Measured `BenchmarkClassify`: 81.28 ns/op (1 alloc) on Apple M2.
+- **Encrypted local DNS sinkhole (`shield`):** RFC 1035 UDP/TCP forwarder (`zero` or `nxdomain` mode) with `--upstream https://...` (DoH) or `--upstream tls://...` (DoT), real minimum-TTL caching, `--allow` overrides, hosts/plain `--blocklist` files, optional JSONL `--log`, and integrated `--ui`.
+- **Reversible exporters (`rules`):** outputs `/etc/hosts` (atomic `--apply-hosts` / `--remove-hosts` with `.unphone.bak`), macOS `pf`, Linux `nftables` (`--resolve` populates `blocked_v4`/`blocked_v6`), `dnsmasq`, `unbound`, `adguard`, `sing-box` JSON rule-sets, `clash` / Mihomo YAML rule-providers, and plain domain lists.
+- **Local posture check (`doctor`):** reports system DNS servers (`/etc/resolv.conf` and `scutil --dns` on macOS), whether an `# BEGIN UNPHONE` block is installed in `/etc/hosts`, active DoH socket count, and whether `:5353` / `:7777` are listening.
 
-## How it compares
-
-| Capability | `unphone` | `Little Snitch` | `LuLu` | `Pi-hole` |
-| --- | :---: | :---: | :---: | :---: |
-| Single zero-dependency CLI binary | yes | commercial app | macOS app | Docker/stack |
-| macOS + Linux socket & persistence audit | yes | macOS only | macOS only | no |
-| Built-in DoH/DoT forwarding DNS sinkhole | yes | no | no | via cloudflared/unbound |
-| Live `nft --resolve`, `unbound`, `dnsmasq`, `pf`, `hosts` | yes | no | no | no |
-| `codesign` Authority / Team ID provenance | yes | yes | yes | no |
-| Headless CI/baseline diff (`audit --diff`) | yes | no | no | no |
+<p align="center">
+  <img src="assets/console.svg" alt="unphone embedded dashboard and reversible resolver pipeline" width="880">
+</p>
 
 ## Install
-
-**Homebrew:**
 
 ```sh
 brew install Uhudsavasindankacanokcu2/tap/unphone
 ```
 
-**Install script (macOS / Linux, verifies `SHA256SUMS`):**
-
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Uhudsavasindankacanokcu2/unphone/main/scripts/install.sh | sh
 ```
-
-**Go:**
 
 ```sh
 go install github.com/Uhudsavasindankacanokcu2/unphone/cmd/unphone@latest
 ```
 
-**Docker (scratch, non-root `65532:65532`):**
-
-```sh
-docker build -t unphone .
-docker run --rm -p 127.0.0.1:5353:5353/udp unphone
-```
-
-## Quick start
+## Commands
 
 ```sh
 unphone audit
-unphone audit --md > report.md
+unphone audit --save-baseline baseline.json
+unphone audit --diff baseline.json
+unphone doctor
 unphone top --category telemetry
 unphone ui --listen 127.0.0.1:7777
-unphone shield --listen 127.0.0.1:5353 --upstream https://1.1.1.1/dns-query --mode zero
-unphone shield --listen 127.0.0.1:5353 --upstream tls://1.1.1.1:853 --ui 127.0.0.1:7777
+unphone shield --listen 127.0.0.1:5353 --upstream https://1.1.1.1/dns-query --ui 127.0.0.1:7777
+unphone shield --listen 127.0.0.1:5353 --upstream tls://1.1.1.1:853
 unphone rules --format nft --resolve > unphone.nft
-unphone rules --format unbound > unphone.conf
+unphone rules --format sing-box > unphone.json
+unphone rules --format clash > unphone.yaml
 unphone rules --remove-hosts /etc/hosts
 unphone check vortex.data.microsoft.com
 unphone test
 ```
 
-## Benchmarks
+## Where unphone fits
 
-Measured with `make bench` on Apple M2 (`darwin/arm64`, Go 1.27.4):
-
-| Benchmark | Time/op | Bytes/op | Allocs/op |
-| --- | ---: | ---: | ---: |
-| `BenchmarkClassify` | 81.28 ns | 48 B | 1 |
-
-## Common use cases
-
-- **Zero-dependency CLI alternative to Little Snitch & Pi-hole:** inspect outbound connections, listening sockets, and persistence items (`LaunchAgents`/`systemd`) with `codesign` Authority / Team ID provenance on macOS and Linux.
-- **Run an encrypted local DNS sinkhole:** block 255+ OS, browser, SaaS, and smart-TV telemetry domains while forwarding allowed lookups over DNS-over-HTTPS (`https://1.1.1.1/dns-query`, RFC 8484) or DNS-over-TLS (`tls://1.1.1.1:853`, RFC 7858).
-- **Generate reversible firewall & resolver blocklists:** export live-resolved `nftables` (`--format nft --resolve`), macOS `pf`, `unbound`, `dnsmasq`, AdGuard, or `/etc/hosts` rules with atomic `--remove-hosts` rollback.
-
-## Related zero-dependency security tools
-
-Install any tool via `brew tap Uhudsavasindankacanokcu2/tap`:
-
-| Tool | Purpose | Stack |
-| --- | --- | --- |
-| [unleak](https://github.com/Uhudsavasindankacanokcu2/unleak) | Local secret, PII, and stdio/HTTP MCP firewall for AI coding agents | Go (stdlib) |
-| [unphone](https://github.com/Uhudsavasindankacanokcu2/unphone) | CLI egress monitor, telemetry snitch, and encrypted DoH/DoT DNS sinkhole | Go (stdlib) |
-| [reproof](https://github.com/Uhudsavasindankacanokcu2/reproof) | Binary supply-chain diff & hardening verifier for ELF, Mach-O/Fat, PE | Rust (stdlib) |
-| [airghost](https://github.com/Uhudsavasindankacanokcu2/airghost) | Zero-root LAN, Tuya IoT, UPnP IGD, and hidden camera scanner | Go (stdlib) |
-
-## Star History
-
-<a href="https://star-history.com/#Uhudsavasindankacanokcu2/unphone&Date">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Uhudsavasindankacanokcu2/unphone&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Uhudsavasindankacanokcu2/unphone&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Uhudsavasindankacanokcu2/unphone&type=Date" />
- </picture>
-</a>
+GUI firewalls like `Little Snitch` and `LuLu` provide interactive per-packet prompting on macOS, and `Pi-hole` shines as a dedicated LAN resolver stack. `unphone` does not install a kernel extension or replace a full packet filter; it is a single headless binary for auditing outbound telemetry on macOS/Linux hosts, testing baseline drift, running a lightweight DoH/DoT sinkhole on loopback, and exporting clean rulesets for whichever resolver you already run.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) · More zero-dependency CLI tools in [homebrew-tap](https://github.com/Uhudsavasindankacanokcu2/homebrew-tap).

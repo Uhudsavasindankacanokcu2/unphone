@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 276" width="920" height="276">
+  <rect x="1" y="1" width="918" height="274" rx="12" fill="#091314" stroke="#183a39" stroke-width="1.5"/>
+  <text x="26" y="32" fill="#2DD4BF" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700">unphone ui · 127.0.0.1:7777  ·  egress &amp; DoH/DoT shield</text>
+  <text x="894" y="32" text-anchor="end" fill="#4ADE80" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11">307 rules · zero CDN</text>
+
+  <!-- Left mini radar topology -->
+  <rect x="26" y="48" width="286" height="202" rx="10" fill="#0b1a1b" stroke="#163837"/>
+  <circle cx="169" cy="149" r="78" fill="none" stroke="#14B8A6" stroke-opacity="0.28"/>
+  <circle cx="169" cy="149" r="52" fill="none" stroke="#14B8A6" stroke-opacity="0.4"/>
+  <circle cx="169" cy="149" r="24" fill="#071112" stroke="#2DD4BF" stroke-width="2"/>
+  <text x="169" y="153" text-anchor="middle" fill="#2DD4BF" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">HOST</text>
+  <line x1="169" y1="125" x2="112" y2="96" stroke="#F59E0B" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <circle cx="112" cy="96" r="6" fill="#F59E0B"/><text x="72" y="84" fill="#FCD34D" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">telemetry</text>
+  <line x1="191" y1="138" x2="226" y2="102" stroke="#22C55E" stroke-width="1.5"/>
+  <circle cx="226" cy="102" r="6" fill="#22C55E"/><text x="206" y="89" fill="#86EFAC" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">DoH:443</text>
+  <line x1="184" y1="167" x2="220" y2="206" stroke="#38BDF8" stroke-width="1.5"/>
+  <circle cx="220" cy="206" r="6" fill="#38BDF8"/><text x="184" y="224" fill="#7DD3FC" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">ai_api</text>
+
+  <!-- Right exporter & shield pipeline -->
+  <rect x="332" y="48" width="562" height="202" rx="10" fill="#0b1718" stroke="#163837"/>
+  <text x="352" y="76" fill="#E2E8F0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700">Shield Upstreams &amp; Reversible Blocklist Exporters</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5">
+    <text x="352" y="108" fill="#5EEAD4">RFC 8484 DoH </text><text x="480" y="108" fill="#CBD5E1">--upstream https://1.1.1.1/dns-query</text>
+    <text x="352" y="132" fill="#5EEAD4">RFC 7858 DoT </text><text x="480" y="132" fill="#CBD5E1">--upstream tls://1.1.1.1:853</text>
+    <text x="352" y="160" fill="#4ADE80">Linux        </text><text x="480" y="160" fill="#CBD5E1">nftables (--resolve) · dnsmasq · unbound</text>
+    <text x="352" y="184" fill="#4ADE80">macOS        </text><text x="480" y="184" fill="#CBD5E1">pf anchor · /etc/hosts (--remove-hosts)</text>
+    <text x="352" y="208" fill="#FCD34D">Proxy/Router </text><text x="480" y="208" fill="#CBD5E1">sing-box JSON · Clash/Mihomo · AdGuard</text>
+    <text x="352" y="232" fill="#94A3B8">Provenance   </text><text x="480" y="232" fill="#94A3B8">codesign Authority / Team ID · PPID · /proc</text>
+  </g>
+</svg>

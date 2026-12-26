@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 108" width="540" height="108">
+  <g transform="translate(8, 10) scale(0.6875)">
+
+  <defs>
+    <linearGradient id="up_bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1d1c"/>
+      <stop offset="100%" stop-color="#091015"/>
+    </linearGradient>
+    <linearGradient id="up_sweep" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#14B8A6" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#14B8A6" stop-opacity="0.04"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#up_bg)" stroke="#1b4340" stroke-width="2.5"/>
+  <!-- Concentric azimuth rings -->
+  <circle cx="64" cy="64" r="44" fill="none" stroke="#14B8A6" stroke-width="1.8" opacity="0.4"/>
+  <circle cx="64" cy="64" r="30" fill="none" stroke="#14B8A6" stroke-width="1.8" opacity="0.65"/>
+  <circle cx="64" cy="64" r="16" fill="none" stroke="#22C55E" stroke-width="1.6" opacity="0.7"/>
+  <!-- Crosshairs -->
+  <line x1="20" y1="64" x2="108" y2="64" stroke="#14B8A6" stroke-width="1" opacity="0.28"/>
+  <line x1="64" y1="20" x2="64" y2="108" stroke="#14B8A6" stroke-width="1" opacity="0.28"/>
+  <!-- 45deg radar sweep sector -->
+  <path d="M64 64 L64 20 A44 44 0 0 1 95.1 32.9 Z" fill="url(#up_sweep)"/>
+  <line x1="64" y1="64" x2="95.1" y2="32.9" stroke="#2DD4BF" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Telemetry blips captured -->
+  <circle cx="40" cy="40" r="4.5" fill="#F59E0B"/>
+  <circle cx="92" cy="80" r="4.2" fill="#F59E0B"/>
+  <line x1="44" y1="44" x2="56" y2="56" stroke="#F59E0B" stroke-width="1.6" stroke-dasharray="3 3" opacity="0.7"/>
+  <line x1="88" y1="77" x2="72" y2="68" stroke="#F59E0B" stroke-width="1.6" stroke-dasharray="3 3" opacity="0.7"/>
+  <!-- Encrypted DoH pass-through vector -->
+  <circle cx="80" cy="44" r="3.6" fill="#22C55E"/>
+  <!-- Dark sinkhole core -->
+  <circle cx="64" cy="64" r="10.5" fill="#070d10" stroke="#2DD4BF" stroke-width="2.8"/>
+  <circle cx="64" cy="64" r="3.5" fill="#22C55E"/>
+
+  </g>
+  <text x="114" y="54" fill="#0F172A" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="44" font-weight="800" letter-spacing="-0.03em">unphone</text>
+  <rect x="115" y="64" width="38" height="3" rx="1.5" fill="#14B8A6"/>
+  <text x="162" y="70" fill="#475569" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" letter-spacing="0.02em">egress audit · doh/dot shield · rules</text>
+</svg>

@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"os/signal"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -36,7 +38,8 @@ Usage:
   unphone top [--interval 2s] [--category cat]         Live terminal monitor of outbound sockets
   unphone ui [--listen 127.0.0.1:7777]                 Open local zero-CDN topology dashboard
   unphone shield [flags]                               Run local UDP/TCP DNS sinkhole (+ DoH/DoT upstream)
-  unphone rules [--format fmt] [--resolve]             Export reversible blocklist rules (hosts/pf/nft/dnsmasq/unbound/adguard)
+  unphone rules [--format fmt] [--resolve]             Export reversible blocklist rules (hosts/pf/nft/dnsmasq/unbound/adguard/sing-box/clash)
+  unphone doctor [--json]                              Check system DNS, /etc/hosts block, DoH sockets, and local ports
   unphone check <domain|ip>                            Classify a single domain or IP
   unphone test                                         Run offline self-verification suite
   unphone version                                      Print version
@@ -72,6 +75,8 @@ func main() {
 		err = cmdShield(os.Args[2:])
 	case "rules":
 		err = cmdRules(os.Args[2:])
+	case "doctor":
+		err = cmdDoctor(os.Args[2:])
 	case "check":
 		err = cmdCheck(os.Args[2:])
 	case "test":
@@ -428,7 +433,7 @@ func cmdRules(args []string) error {
 	var format, applyPath, removePath string
 	var resolveIPs bool
 	var extra multiFlag
-	fset.StringVar(&format, "format", "hosts", "output format: hosts, pf, nft, dnsmasq, unbound, adguard, or list")
+	fset.StringVar(&format, "format", "hosts", "output format: hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, or list")
 	fset.Var(&extra, "extra", "additional domain to include (repeatable)")
 	fset.BoolVar(&resolveIPs, "resolve", false, "resolve telemetry domains to IPv4/IPv6 elements for --format nft")
 	fset.StringVar(&applyPath, "apply-hosts", "", "atomically merge hosts block into specified file path")
@@ -469,6 +474,136 @@ func cmdRules(args []string) error {
 	}
 	fmt.Print(out)
 	return nil
+}
+
+func cmdDoctor(args []string) error {
+	fset := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	var asJSON bool
+	var hostsPath string
+	fset.BoolVar(&asJSON, "json", false, "output JSON report")
+	fset.StringVar(&hostsPath, "hosts", "/etc/hosts", "hosts file to inspect for managed unphone block")
+	if err := fset.Parse(args); err != nil {
+		return err
+	}
+
+	type doctorReport struct {
+		OS             string   `json:"os"`
+		SystemDNS      []string `json:"system_dns"`
+		HostsActive    bool     `json:"hosts_block_active"`
+		HostsRuleCount int      `json:"hosts_rule_count"`
+		DoHSockets     int      `json:"doh_sockets"`
+		Shield5353     bool     `json:"shield_127_0_0_1_5353"`
+		UI7777         bool     `json:"ui_127_0_0_1_7777"`
+	}
+
+	rep := doctorReport{
+		OS:         runtime.GOOS,
+		SystemDNS:  readSystemDNS(),
+		Shield5353: portListening("127.0.0.1:5353", "tcp") || portListening("127.0.0.1:5353", "udp"),
+		UI7777:     portListening("127.0.0.1:7777", "tcp"),
+	}
+
+	if raw, err := os.ReadFile(hostsPath); err == nil {
+		inBlock := false
+		for _, line := range strings.Split(string(raw), "\n") {
+			t := strings.TrimSpace(line)
+			if t == blocker.HostsBeginMarker {
+				inBlock = true
+				rep.HostsActive = true
+				continue
+			}
+			if t == blocker.HostsEndMarker {
+				inBlock = false
+				continue
+			}
+			if inBlock && t != "" && !strings.HasPrefix(t, "#") {
+				rep.HostsRuleCount++
+			}
+		}
+	}
+
+	if conns, _, _, err := collect.SnapshotFull(false); err == nil {
+		for _, c := range conns {
+			if intel.Classify(c.RemoteIP).Category == intel.CategoryDoH || intel.Classify(c.Hostname).Category == intel.CategoryDoH {
+				rep.DoHSockets++
+			}
+		}
+	}
+
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rep)
+	}
+
+	dnsText := "none detected"
+	if len(rep.SystemDNS) > 0 {
+		dnsText = strings.Join(rep.SystemDNS, ", ")
+	}
+	hostsText := "not installed"
+	if rep.HostsActive {
+		hostsText = fmt.Sprintf("active (%d rules)", rep.HostsRuleCount)
+	}
+	fmt.Printf("unphone doctor (%s)\n", rep.OS)
+	fmt.Printf("  system dns:      %s\n", dnsText)
+	fmt.Printf("  hosts block:     %s\n", hostsText)
+	fmt.Printf("  doh sockets:     %d\n", rep.DoHSockets)
+	fmt.Printf("  shield :5353:    %s\n", boolWord(rep.Shield5353, "listening", "stopped"))
+	fmt.Printf("  ui :7777:        %s\n", boolWord(rep.UI7777, "listening", "stopped"))
+	return nil
+}
+
+func readSystemDNS() []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(ip string) {
+		ip = strings.TrimSpace(ip)
+		if ip == "" || seen[ip] || net.ParseIP(ip) == nil {
+			return
+		}
+		seen[ip] = true
+		out = append(out, ip)
+	}
+	if raw, err := os.ReadFile("/etc/resolv.conf"); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && fields[0] == "nameserver" {
+				add(fields[1])
+			}
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		if raw, err := exec.Command("scutil", "--dns").Output(); err == nil {
+			for _, line := range strings.Split(string(raw), "\n") {
+				t := strings.TrimSpace(line)
+				if strings.HasPrefix(t, "nameserver[") {
+					if idx := strings.IndexByte(t, ':'); idx >= 0 {
+						add(t[idx+1:])
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func portListening(addr, proto string) bool {
+	if proto == "udp" {
+		return false
+	}
+	c, err := net.DialTimeout("tcp", addr, 150*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+func boolWord(v bool, yes, no string) string {
+	if v {
+		return yes
+	}
+	return no
 }
 
 func cmdCheck(args []string) error {
@@ -535,6 +670,12 @@ func cmdTest() error {
 	if ag, err := blocker.Render("adguard", []string{"metrics.apple.com"}); err != nil || !strings.Contains(ag, "||metrics.apple.com^") {
 		return errors.New("blocker adguard render failed")
 	}
+	if sb, err := blocker.Render("sing-box", []string{"metrics.apple.com"}); err != nil || !strings.Contains(sb, `"domain_suffix"`) {
+		return errors.New("blocker sing-box render failed")
+	}
+	if cl, err := blocker.Render("clash", []string{"metrics.apple.com"}); err != nil || !strings.Contains(cl, "+.metrics.apple.com") {
+		return errors.New("blocker clash render failed")
+	}
 
 	// 5. Embedded UI + /api/dns handler.
 	h := ui.NewHandlerWithDNS(func() (audit.Report, error) { return audit.Build(nil, nil), nil }, sh.Stats)
@@ -552,7 +693,7 @@ func cmdTest() error {
 	fmt.Printf("ok  intel: %d domain rules (%d telemetry), DoH + label-boundary safe\n", intel.RuleCount(), len(intel.TelemetryDomains()))
 	fmt.Printf("ok  collect: darwin lsof (conns+listeners) and linux /proc/net parsers verified\n")
 	fmt.Printf("ok  dns shield: RFC 1035 UDP/TCP + DoH/DoT sinkhole + allowlist verified\n")
-	fmt.Printf("ok  blocker: hosts/pf/nft(--resolve)/dnsmasq/unbound/adguard/list generators verified\n")
+	fmt.Printf("ok  blocker: hosts/pf/nft(--resolve)/dnsmasq/unbound/adguard/sing-box/clash/list generators verified\n")
 	fmt.Printf("ok  ui: embedded dashboard, /api/audit, and /api/dns verified\n")
 	fmt.Printf("ok  elapsed: %s\n", time.Since(start).Round(time.Microsecond))
 	return nil

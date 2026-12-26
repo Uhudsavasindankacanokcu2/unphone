@@ -2,6 +2,7 @@ package blocker
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -17,7 +18,7 @@ const (
 )
 
 // Render renders a deterministic blocklist in the requested format:
-// hosts, pf, nft, dnsmasq, unbound, adguard, or list.
+// hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, or list.
 func Render(format string, domains []string) (string, error) {
 	return RenderWithResolvedIPs(format, domains, nil, nil)
 }
@@ -102,11 +103,40 @@ func RenderWithResolvedIPs(format string, domains []string, v4, v6 []string) (st
 		}
 		return b.String(), nil
 
+	case "sing-box", "singbox":
+		payload := struct {
+			Version int `json:"version"`
+			Rules   []struct {
+				DomainSuffix []string `json:"domain_suffix"`
+			} `json:"rules"`
+		}{
+			Version: 1,
+			Rules: []struct {
+				DomainSuffix []string `json:"domain_suffix"`
+			}{
+				{DomainSuffix: clean},
+			},
+		}
+		buf, err := json.MarshalIndent(payload, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(buf) + "\n", nil
+
+	case "clash", "mihomo":
+		var b strings.Builder
+		b.WriteString("# unphone Clash / Mihomo domain rule-provider\n")
+		b.WriteString("payload:\n")
+		for _, d := range clean {
+			fmt.Fprintf(&b, "  - '+.%s'\n", d)
+		}
+		return b.String(), nil
+
 	case "list":
 		return strings.Join(clean, "\n") + "\n", nil
 
 	default:
-		return "", fmt.Errorf("unsupported format %q (expected hosts, pf, nft, dnsmasq, unbound, adguard, or list)", format)
+		return "", fmt.Errorf("unsupported format %q (expected hosts, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, or list)", format)
 	}
 }
 

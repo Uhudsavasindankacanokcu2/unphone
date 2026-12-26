@@ -1,6 +1,7 @@
 package blocker
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,26 @@ func TestRenderFormats(t *testing.T) {
 	list, err := Render("list", domains)
 	if err != nil || list != "a.telemetry.test\nb.telemetry.test\n" {
 		t.Fatalf("unexpected list output: err=%v out=%q", err, list)
+	}
+	sb, err := Render("sing-box", domains)
+	if err != nil {
+		t.Fatalf("sing-box error: %v", err)
+	}
+	var parsed struct {
+		Version int `json:"version"`
+		Rules   []struct {
+			DomainSuffix []string `json:"domain_suffix"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal([]byte(sb), &parsed); err != nil {
+		t.Fatalf("invalid sing-box JSON: %v\n%s", err, sb)
+	}
+	if parsed.Version != 1 || len(parsed.Rules) != 1 || len(parsed.Rules[0].DomainSuffix) != 2 {
+		t.Fatalf("unexpected sing-box payload: %+v", parsed)
+	}
+	clash, err := Render("clash", domains)
+	if err != nil || !strings.Contains(clash, "payload:\n  - '+.a.telemetry.test'\n  - '+.b.telemetry.test'\n") {
+		t.Fatalf("unexpected clash output: err=%v out=%s", err, clash)
 	}
 }
 
