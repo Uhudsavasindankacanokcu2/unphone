@@ -2,8 +2,12 @@ package dns
 
 import (
 	"encoding/binary"
+	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestParseQuestionAndCompression(t *testing.T) {
@@ -102,5 +106,62 @@ func TestSinkholeLiveUDPRoundTrip(t *testing.T) {
 	st := sh.Stats()
 	if st.TotalQueries != 3 || st.BlockedQueries != 1 || st.CacheHits != 1 {
 		t.Fatalf("unexpected sinkhole stats: %+v", st)
+	}
+}
+
+func TestSinkholeTCPAllowlistAndBlocklistFile(t *testing.T) {
+	dir := t.TempDir()
+	blPath := filepath.Join(dir, "hosts.txt")
+	if err := os.WriteFile(blPath, []byte("# comment\n0.0.0.0 ads.custom.tld\nplain-tracker.tld # inline\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	extra, err := LoadBlocklistFile(blPath)
+	if err != nil || len(extra) != 2 {
+		t.Fatalf("LoadBlocklistFile failed: %v %+v", err, extra)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	sh := NewSinkhole("127.0.0.1:1", "zero", extra)
+	sh.SetAllowlist([]string{"sentry.io"})
+	go func() {
+		_ = sh.ServeTCP(ln)
+	}()
+
+	if blocked, _ := sh.ShouldBlock("o1.ingest.sentry.io"); blocked {
+		t.Fatalf("allowlist should override built-in telemetry rule")
+	}
+	if blocked, _ := sh.ShouldBlock("ads.custom.tld"); !blocked {
+		t.Fatalf("custom blocklist domain should be blocked")
+	}
+
+	c, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	q := BuildQuery(0x0042, "plain-tracker.tld", TypeA)
+	var lb [2]byte
+	binary.BigEndian.PutUint16(lb[:], uint16(len(q)))
+	_, _ = c.Write(append(lb[:], q...))
+
+	if _, err := io.ReadFull(c, lb[:]); err != nil {
+		t.Fatal(err)
+	}
+	resp := make([]byte, binary.BigEndian.Uint16(lb[:]))
+	if _, err := io.ReadFull(c, resp); err != nil {
+		t.Fatal(err)
+	}
+	if got := net.IP(resp[len(resp)-4:]).String(); got != "0.0.0.0" {
+		t.Fatalf("expected TCP sinkhole 0.0.0.0, got %s", got)
+	}
+
+	// Verify TTL extraction clamps properly.
+	if ttl := extractMinTTL(resp); ttl != 60*time.Second {
+		t.Fatalf("expected 60s TTL, got %s", ttl)
 	}
 }

@@ -3,7 +3,9 @@ package collect
 import (
 	"context"
 	"net"
+	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,32 +29,54 @@ type Connection struct {
 	Severity   string         `json:"severity,omitempty"`
 }
 
+// Listener represents a local TCP/UDP listening socket.
+type Listener struct {
+	PID        int    `json:"pid"`
+	Process    string `json:"process"`
+	Proto      string `json:"proto"`
+	Addr       string `json:"addr"`
+	Port       int    `json:"port"`
+	ExposedLAN bool   `json:"exposed_lan"`
+}
+
 // LaunchAgent represents a background persistence item discovered locally.
 type LaunchAgent struct {
-	Label   string `json:"label"`
-	Path    string `json:"path"`
-	Program string `json:"program,omitempty"`
-	Scope   string `json:"scope"` // user, system
+	Label          string `json:"label"`
+	Path           string `json:"path"`
+	Program        string `json:"program,omitempty"`
+	Scope          string `json:"scope"` // user, system, daemon
+	RunAtLoad      bool   `json:"run_at_load,omitempty"`
+	KeepAlive      bool   `json:"keep_alive,omitempty"`
+	BinaryExists   bool   `json:"binary_exists"`
+	TelemetryMatch string `json:"telemetry_match,omitempty"`
+	SuspiciousPath bool   `json:"suspicious_path,omitempty"`
 }
 
 // Snapshot collects active outbound connections and persistence items on the current OS.
 func Snapshot(resolveDNS bool) ([]Connection, []LaunchAgent, error) {
+	conns, _, agents, err := SnapshotFull(resolveDNS)
+	return conns, agents, err
+}
+
+// SnapshotFull collects active outbound connections, listening sockets, and persistence items.
+func SnapshotFull(resolveDNS bool) ([]Connection, []Listener, []LaunchAgent, error) {
 	var conns []Connection
+	var listeners []Listener
 	var agents []LaunchAgent
 	var err error
 
 	switch runtime.GOOS {
 	case "darwin":
-		conns, err = collectDarwin()
+		conns, listeners, err = collectDarwinFull()
 		agents = discoverLaunchAgents()
 	case "linux":
-		conns, err = collectLinux()
+		conns, listeners, err = collectLinuxFull()
 		agents = discoverSystemdUserUnits()
 	default:
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	if err != nil {
-		return nil, agents, err
+		return nil, listeners, agents, err
 	}
 
 	if resolveDNS {
@@ -68,7 +92,46 @@ func Snapshot(resolveDNS bool) ([]Connection, []LaunchAgent, error) {
 		conns[i].Vendor = info.Vendor
 		conns[i].Severity = info.Severity
 	}
-	return conns, agents, nil
+	enrichAgents(agents)
+	return conns, listeners, agents, nil
+}
+
+func enrichAgents(agents []LaunchAgent) {
+	telWords := []string{"telemetry", "updater", "analytics", "crash", "metrics", "feedback", "keystone", "adobe", "gcservice"}
+	for i := range agents {
+		prog := strings.TrimSpace(agents[i].Program)
+		if prog != "" {
+			if _, err := os.Stat(prog); err == nil {
+				agents[i].BinaryExists = true
+			}
+			lp := strings.ToLower(prog)
+			if strings.HasPrefix(lp, "/tmp/") || strings.HasPrefix(lp, "/var/tmp/") || strings.HasPrefix(lp, "/dev/shm/") || strings.Contains(lp, "/downloads/") {
+				agents[i].SuspiciousPath = true
+			}
+		}
+		low := strings.ToLower(agents[i].Label + " " + prog)
+		for _, kw := range telWords {
+			if strings.Contains(low, kw) {
+				agents[i].TelemetryMatch = kw
+				break
+			}
+		}
+	}
+}
+
+func isExposedBind(addr string) bool {
+	a := strings.Trim(strings.TrimSpace(addr), "[]")
+	switch a {
+	case "", "127.0.0.1", "::1", "localhost":
+		return false
+	case "*", "0.0.0.0", "::":
+		return true
+	}
+	ip := net.ParseIP(a)
+	if ip == nil {
+		return false
+	}
+	return !ip.IsLoopback()
 }
 
 type dnsCacheEntry struct {

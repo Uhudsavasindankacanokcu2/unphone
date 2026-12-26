@@ -12,6 +12,7 @@
     --text: #e6edf3;
     --muted: #8b949e;
     --tel: #f85149;
+    --doh: #bc8cff;
     --ai: #58a6ff;
     --cloud: #3fb950;
     --unk: #d29922;
@@ -32,10 +33,12 @@
     padding: 14px 20px;
     border-bottom: 1px solid var(--border);
     background: var(--panel);
+    flex-wrap: wrap;
+    gap: 10px;
   }
   header h1 { margin: 0; font-size: 15px; font-weight: 600; }
-  header .meta { color: var(--muted); font-size: 12px; display: flex; gap: 10px; align-items: center; }
-  button {
+  header .meta { color: var(--muted); font-size: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button, input[type=search] {
     background: #21262d;
     color: var(--text);
     border: 1px solid var(--border);
@@ -43,12 +46,12 @@
     padding: 5px 10px;
     font: inherit;
     font-size: 12px;
-    cursor: pointer;
   }
+  button { cursor: pointer; }
   button:hover { border-color: #58a6ff; }
   button.active { background: #1f6feb; border-color: #1f6feb; }
   main { max-width: 1280px; margin: 0 auto; padding: 18px 20px; display: grid; gap: 16px; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
   .card {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -56,7 +59,7 @@
     padding: 12px 14px;
   }
   .card .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-  .card .val { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .card .val { font-size: 22px; font-weight: 700; margin-top: 4px; }
   .panel {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -72,8 +75,8 @@
     gap: 10px;
     flex-wrap: wrap;
   }
-  .filters { display: flex; gap: 6px; flex-wrap: wrap; }
-  #topo { width: 100%; height: 340px; display: block; background: #0a0e14; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  #topo { width: 100%; height: 320px; display: block; background: #0a0e14; }
   table { width: 100%; border-collapse: collapse; }
   th, td { padding: 8px 12px; border-bottom: 1px solid #21262d; text-align: left; white-space: nowrap; }
   th { color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; }
@@ -87,18 +90,22 @@
     border: 1px solid currentColor;
   }
   .cat-telemetry { color: var(--tel); }
+  .cat-doh { color: var(--doh); }
   .cat-ai_api { color: var(--ai); }
   .cat-cloud_infra { color: var(--cloud); }
   .cat-unknown { color: var(--unk); }
   .cat-local { color: var(--local); }
-  .wrap { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; }
+  .wrap { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body>
 <header>
-  <h1>unphone <span style="color:#8b949e;font-weight:400">/ live egress &amp; telemetry</span></h1>
+  <h1>unphone <span style="color:#8b949e;font-weight:400">/ live egress, doh &amp; telemetry</span></h1>
   <div class="meta">
     <span id="updated">loading...</span>
+    <button id="copyHostsBtn">Copy hosts</button>
+    <button id="copyPfBtn">Copy pf</button>
     <button id="refreshBtn">Refresh</button>
     <button id="exportJsonBtn">JSON</button>
     <button id="exportMdBtn">Markdown</button>
@@ -108,26 +115,42 @@
   <section class="cards">
     <div class="card"><div class="label">Privacy Score</div><div class="val" id="score">--</div></div>
     <div class="card"><div class="label">Telemetry</div><div class="val" style="color:var(--tel)" id="telCount">0</div></div>
+    <div class="card"><div class="label">DoH Resolvers</div><div class="val" style="color:var(--doh)" id="dohCount">0</div></div>
     <div class="card"><div class="label">AI APIs</div><div class="val" style="color:var(--ai)" id="aiCount">0</div></div>
-    <div class="card"><div class="label">Plaintext HTTP</div><div class="val" style="color:var(--unk)" id="httpCount">0</div></div>
+    <div class="card"><div class="label">LAN Listeners</div><div class="val" style="color:var(--unk)" id="expCount">0</div></div>
     <div class="card"><div class="label">Connections</div><div class="val" id="totalCount">0</div></div>
-    <div class="card"><div class="label">Persistence Agents</div><div class="val" id="agentCount">0</div></div>
+    <div class="card"><div class="label">Agents</div><div class="val" id="agentCount">0</div></div>
+  </section>
+
+  <section class="panel" id="dnsPanel" style="display:none">
+    <div class="panel-head">
+      <strong>DNS shield live metrics</strong>
+      <span id="dnsMeta" style="color:var(--muted);font-size:12px"></span>
+    </div>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>Top Blocked Domain</th><th>Hits</th></tr></thead>
+        <tbody id="dnsRows"></tbody>
+      </table>
+    </div>
   </section>
 
   <section class="panel">
     <div class="panel-head">
       <strong>Connection topology</strong>
-      <span style="color:var(--muted);font-size:11px">red: telemetry &middot; blue: ai api &middot; green: cloud &middot; yellow: unknown</span>
+      <span style="color:var(--muted);font-size:11px">red: telemetry &middot; purple: doh &middot; blue: ai api &middot; green: cloud &middot; yellow: unknown</span>
     </div>
-    <svg id="topo" viewBox="0 0 1100 340"></svg>
+    <svg id="topo" viewBox="0 0 1100 320"></svg>
   </section>
 
   <section class="panel">
     <div class="panel-head">
       <strong>Active remote sockets</strong>
       <div class="filters">
+        <input type="search" id="searchBox" placeholder="filter process, host, vendor...">
         <button data-cat="all" class="active">All</button>
         <button data-cat="telemetry">Telemetry</button>
+        <button data-cat="doh">DoH</button>
         <button data-cat="ai_api">AI API</button>
         <button data-cat="cloud_infra">Cloud</button>
         <button data-cat="unknown">Unknown</button>
@@ -142,10 +165,33 @@
       </table>
     </div>
   </section>
+
+  <div class="grid2">
+    <section class="panel">
+      <div class="panel-head"><strong>Listening sockets</strong></div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Process</th><th>Proto</th><th>Bind</th><th>Port</th><th>Exposure</th></tr></thead>
+          <tbody id="listenerRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><strong>Persistence agents</strong></div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Label</th><th>Scope</th><th>Flags</th></tr></thead>
+          <tbody id="agentRows"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
 </main>
 <script>
-const catColors = { telemetry: '#f85149', ai_api: '#58a6ff', cloud_infra: '#3fb950', unknown: '#d29922', local: '#6e7681' };
+const catColors = { telemetry: '#f85149', doh: '#bc8cff', ai_api: '#58a6ff', cloud_infra: '#3fb950', unknown: '#d29922', local: '#6e7681' };
 let activeCat = 'all';
+let searchText = '';
 let latestReport = null;
 
 function esc(s) {
@@ -164,21 +210,22 @@ function renderTopology(conns) {
     p.cats.add(c.category);
   }
   const list = Array.from(procs.values()).sort((a, b) => b.count - a.count).slice(0, 12);
-  const cx = 550, cy = 170;
+  const cx = 550, cy = 160;
   let out = '';
-  const cats = ['telemetry', 'ai_api', 'cloud_infra', 'unknown'];
+  const cats = ['telemetry', 'doh', 'ai_api', 'cloud_infra', 'unknown'];
   const catPos = {
-    telemetry: [920, 75],
-    ai_api: [920, 145],
-    cloud_infra: [920, 215],
-    unknown: [920, 280]
+    telemetry: [920, 48],
+    doh: [920, 104],
+    ai_api: [920, 160],
+    cloud_infra: [920, 216],
+    unknown: [920, 272]
   };
 
   for (let i = 0; i < list.length; i++) {
     const p = list[i];
-    const y = 30 + (i * (280 / Math.max(list.length - 1, 1)));
+    const y = 26 + (i * (268 / Math.max(list.length - 1, 1)));
     const x = 180;
-    const stroke = p.cats.has('telemetry') ? catColors.telemetry : (p.cats.has('ai_api') ? catColors.ai_api : '#30363d');
+    const stroke = p.cats.has('telemetry') ? catColors.telemetry : (p.cats.has('doh') ? catColors.doh : (p.cats.has('ai_api') ? catColors.ai_api : '#30363d'));
     out += `<path d="M ${cx-28} ${cy} C 380 ${cy}, 320 ${y}, ${x+70} ${y}" fill="none" stroke="${stroke}" stroke-opacity="0.45" stroke-width="1.5"/>`;
     for (const cat of p.cats) {
       if (!catPos[cat]) continue;
@@ -192,7 +239,7 @@ function renderTopology(conns) {
   for (const cat of cats) {
     const [tx, ty] = catPos[cat];
     const n = conns.filter(c => c.category === cat).length;
-    out += `<rect x="${tx-62}" y="${ty-14}" width="140" height="28" rx="6" fill="#161b22" stroke="${catColors[cat]}"/>`;
+    out += `<rect x="${tx-62}" y="${ty-13}" width="140" height="26" rx="6" fill="#161b22" stroke="${catColors[cat]}"/>`;
     out += `<text x="${tx+8}" y="${ty+4}" text-anchor="middle" fill="${catColors[cat]}" font-size="11">${cat} (${n})</text>`;
   }
 
@@ -203,7 +250,12 @@ function renderTopology(conns) {
 
 function renderTable(conns) {
   const rows = document.getElementById('rows');
-  const filtered = activeCat === 'all' ? conns : conns.filter(c => c.category === activeCat);
+  const q = searchText.trim().toLowerCase();
+  const filtered = conns.filter(c => {
+    if (activeCat !== 'all' && c.category !== activeCat) return false;
+    if (!q) return true;
+    return `${c.process} ${c.hostname} ${c.remote_ip} ${c.vendor} ${c.category}`.toLowerCase().includes(q);
+  });
   rows.innerHTML = filtered.map(c => {
     const remote = c.hostname || c.remote_ip;
     return `<tr>
@@ -219,20 +271,75 @@ function renderTable(conns) {
   }).join('');
 }
 
+function renderExtras(data) {
+  const lrows = document.getElementById('listenerRows');
+  const listeners = (data.listeners || []).slice().sort((a, b) => (b.exposed_lan ? 1 : 0) - (a.exposed_lan ? 1 : 0) || a.port - b.port).slice(0, 30);
+  lrows.innerHTML = listeners.map(l => `<tr>
+    <td>${esc(l.process)}</td>
+    <td style="color:var(--muted)">${esc(l.proto)}</td>
+    <td style="color:var(--muted)">${esc(l.addr)}</td>
+    <td>${l.port}</td>
+    <td>${l.exposed_lan ? '<span class="badge cat-telemetry">LAN</span>' : '<span class="badge cat-local">local</span>'}</td>
+  </tr>`).join('') || '<tr><td colspan="5" style="color:var(--muted)">no listeners reported</td></tr>';
+
+  const arows = document.getElementById('agentRows');
+  const agents = (data.agents || []).slice(0, 30);
+  arows.innerHTML = agents.map(a => {
+    const flags = [];
+    if (a.telemetry_match) flags.push(`<span class="badge cat-telemetry">${esc(a.telemetry_match)}</span>`);
+    if (a.suspicious_path) flags.push('<span class="badge cat-telemetry">suspicious path</span>');
+    if (a.program && !a.binary_exists) flags.push('<span class="badge cat-unknown">missing bin</span>');
+    if (a.run_at_load) flags.push('<span class="badge cat-local">run_at_load</span>');
+    return `<tr>
+      <td class="wrap" title="${esc(a.path)}">${esc(a.label)}</td>
+      <td style="color:var(--muted)">${esc(a.scope)}</td>
+      <td>${flags.join(' ') || '<span style="color:var(--muted)">-</span>'}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="3" style="color:var(--muted)">none</td></tr>';
+}
+
+async function loadDNS() {
+  try {
+    const res = await fetch('/api/dns');
+    const d = await res.json();
+    const panel = document.getElementById('dnsPanel');
+    if (!d.active || !d.stats) {
+      panel.style.display = 'none';
+      return;
+    }
+    panel.style.display = 'block';
+    document.getElementById('dnsMeta').textContent = `${d.stats.total_queries} queries · ${d.stats.blocked_queries} blocked · ${d.stats.cache_hits} cache hits`;
+    const top = d.stats.top_blocked || [];
+    document.getElementById('dnsRows').innerHTML = top.map(t => `<tr><td>${esc(t.domain)}</td><td style="color:var(--tel)">${t.count}</td></tr>`).join('') || '<tr><td colspan="2" style="color:var(--muted)">no blocked queries yet</td></tr>';
+  } catch {}
+}
+
 async function load() {
   const res = await fetch('/api/audit');
   const data = await res.json();
   latestReport = data;
   document.getElementById('score').textContent = `${data.score} (${data.grade})`;
   document.getElementById('telCount').textContent = data.telemetry_connections;
+  document.getElementById('dohCount').textContent = data.doh_connections || 0;
   document.getElementById('aiCount').textContent = data.ai_api_connections;
-  document.getElementById('httpCount').textContent = data.plaintext_http_connections;
+  document.getElementById('expCount').textContent = data.exposed_listeners || 0;
   document.getElementById('totalCount').textContent = data.total_connections;
   document.getElementById('agentCount').textContent = data.persistence_agents;
   document.getElementById('updated').textContent = `updated ${new Date(data.timestamp).toLocaleTimeString()}`;
   const conns = data.connections || [];
   renderTopology(conns);
   renderTable(conns);
+  renderExtras(data);
+  loadDNS();
+}
+
+async function copyRules(fmt, btn) {
+  const res = await fetch(`/api/rules?format=${fmt}`);
+  const text = await res.text();
+  await navigator.clipboard.writeText(text);
+  const orig = btn.textContent;
+  btn.textContent = 'Copied!';
+  setTimeout(() => { btn.textContent = orig; }, 1200);
 }
 
 document.querySelectorAll('.filters button').forEach(btn => {
@@ -243,6 +350,12 @@ document.querySelectorAll('.filters button').forEach(btn => {
     if (latestReport) renderTable(latestReport.connections || []);
   });
 });
+document.getElementById('searchBox').addEventListener('input', e => {
+  searchText = e.target.value;
+  if (latestReport) renderTable(latestReport.connections || []);
+});
+document.getElementById('copyHostsBtn').addEventListener('click', e => copyRules('hosts', e.target));
+document.getElementById('copyPfBtn').addEventListener('click', e => copyRules('pf', e.target));
 document.getElementById('refreshBtn').addEventListener('click', load);
 document.getElementById('exportJsonBtn').addEventListener('click', () => { window.open('/api/audit?download=1', '_blank'); });
 document.getElementById('exportMdBtn').addEventListener('click', () => { window.open('/api/audit.md', '_blank'); });

@@ -19,7 +19,11 @@ func TestClassifyLabelBoundarySafety(t *testing.T) {
 		{"telemetry.internal-corp.net", CategoryTelemetry, "telemetry"},
 		{"127.0.0.1", CategoryLocal, ""},
 		{"192.168.1.50", CategoryLocal, ""},
-		{"8.8.8.8", CategoryUnknown, ""},
+		{"8.8.8.8", CategoryDoH, "8.8.8.8"},
+		{"dns.google", CategoryDoH, "dns.google"},
+		{"cloudflare-dns.com", CategoryDoH, "cloudflare-dns.com"},
+		{"inscape.tv", CategoryTelemetry, "inscape.tv"},
+		{"telemetry.cursor.sh", CategoryTelemetry, "telemetry.cursor.sh"},
 		{"myhost.local", CategoryLocal, ""},
 		{"objects.githubusercontent.com", CategoryCloud, "githubusercontent.com"},
 	}
@@ -36,12 +40,12 @@ func TestClassifyLabelBoundarySafety(t *testing.T) {
 }
 
 func TestRuleCountAndTelemetryDomains(t *testing.T) {
-	if RuleCount() < 150 {
-		t.Fatalf("expected >=150 curated rules, got %d", RuleCount())
+	if RuleCount() < 280 {
+		t.Fatalf("expected >=280 curated rules, got %d", RuleCount())
 	}
 	tds := TelemetryDomains()
-	if len(tds) < 100 {
-		t.Fatalf("expected >=100 telemetry domains, got %d", len(tds))
+	if len(tds) < 220 {
+		t.Fatalf("expected >=220 telemetry domains, got %d", len(tds))
 	}
 	for i := 1; i < len(tds); i++ {
 		if tds[i] < tds[i-1] {

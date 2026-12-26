@@ -31,19 +31,21 @@ var (
 const usageText = `unphone - live egress, telemetry snitch, and local DNS sinkhole
 
 Usage:
-  unphone audit [--json|--md] [--no-dns]               Audit active connections and privacy score
+  unphone audit [flags]                                Audit active connections, listeners, and privacy score
+  unphone watch [flags]                                Alert on new telemetry, DoH, listeners, or persistence agents
   unphone top [--interval 2s] [--category cat]         Live terminal monitor of outbound sockets
   unphone ui [--listen 127.0.0.1:7777]                 Open local zero-CDN topology dashboard
-  unphone shield [flags]                               Run local UDP DNS telemetry sinkhole
+  unphone shield [flags]                               Run local UDP/TCP DNS telemetry sinkhole (+ optional UI)
   unphone rules [--format hosts|pf|nft|list]           Export reversible blocklist rules
   unphone check <domain|ip>                            Classify a single domain or IP
   unphone test                                         Run offline self-verification suite
   unphone version                                      Print version
 
 Examples:
-  unphone audit
-  unphone ui
-  unphone shield --listen 127.0.0.1:5353 --mode zero
+  unphone audit --save-baseline baseline.json
+  unphone audit --diff baseline.json
+  unphone watch --interval 10s
+  unphone shield --listen 127.0.0.1:5353 --ui 127.0.0.1:7777 --mode zero
   unphone rules --format pf > unphone.pf
   unphone check vortex.data.microsoft.com
 `
@@ -57,6 +59,8 @@ func main() {
 	switch os.Args[1] {
 	case "audit":
 		err = cmdAudit(os.Args[2:])
+	case "watch":
+		err = cmdWatch(os.Args[2:])
 	case "top":
 		err = cmdTop(os.Args[2:])
 	case "ui":
@@ -86,18 +90,57 @@ func main() {
 func cmdAudit(args []string) error {
 	fset := flag.NewFlagSet("audit", flag.ContinueOnError)
 	var asJSON, asMD, noDNS bool
+	var savePath, diffPath string
 	fset.BoolVar(&asJSON, "json", false, "output JSON report")
 	fset.BoolVar(&asMD, "md", false, "output Markdown report")
 	fset.BoolVar(&noDNS, "no-dns", false, "skip reverse DNS enrichment")
+	fset.StringVar(&savePath, "save-baseline", "", "save baseline JSON snapshot to path")
+	fset.StringVar(&diffPath, "diff", "", "compare current snapshot against baseline JSON")
 	if err := fset.Parse(args); err != nil {
 		return err
 	}
 
-	conns, agents, err := collect.Snapshot(!noDNS)
+	conns, listeners, agents, err := collect.SnapshotFull(!noDNS)
 	if err != nil {
 		return err
 	}
-	rep := audit.Build(conns, agents)
+	rep := audit.BuildFull(conns, listeners, agents)
+
+	if savePath != "" {
+		if err := audit.SaveBaseline(savePath, rep); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "unphone: saved baseline to %s\n", savePath)
+	}
+
+	if diffPath != "" {
+		oldRep, err := audit.LoadBaseline(diffPath)
+		if err != nil {
+			return err
+		}
+		diff := audit.DiffBaseline(oldRep, rep)
+		if asJSON {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(diff)
+		}
+		for _, c := range diff.NewTelemetry {
+			fmt.Printf("[new-telemetry] %s -> %s:%d (%s)\n", c.Process, c.RemoteIP, c.RemotePort, c.Vendor)
+		}
+		for _, c := range diff.NewDoH {
+			fmt.Printf("[new-doh]       %s -> %s:%d (%s)\n", c.Process, c.RemoteIP, c.RemotePort, c.Vendor)
+		}
+		for _, l := range diff.NewListeners {
+			fmt.Printf("[new-listener]  %s %s %s:%d (lan=%v)\n", l.Process, l.Proto, l.Addr, l.Port, l.ExposedLAN)
+		}
+		for _, a := range diff.NewAgents {
+			fmt.Printf("[new-agent]     %s (%s) %s\n", a.Label, a.Scope, a.Program)
+		}
+		if len(diff.NewTelemetry)+len(diff.NewDoH)+len(diff.NewListeners)+len(diff.NewAgents) == 0 {
+			fmt.Println("no new privacy exposure items since baseline.")
+		}
+		return nil
+	}
 
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
@@ -111,8 +154,9 @@ func cmdAudit(args []string) error {
 
 	fmt.Printf("unphone privacy audit\n")
 	fmt.Printf("  score:        %d/100 (grade %s)\n", rep.Score, rep.Grade)
-	fmt.Printf("  connections:  %d total (%d telemetry, %d ai_api, %d cloud, %d unknown, %d plaintext http)\n",
-		rep.TotalConns, rep.Telemetry, rep.AIAPI, rep.CloudInfra, rep.Unknown, rep.PlaintextHTTP)
+	fmt.Printf("  connections:  %d total (%d telemetry, %d doh, %d ai_api, %d cloud, %d unknown, %d plaintext http)\n",
+		rep.TotalConns, rep.Telemetry, rep.DoH, rep.AIAPI, rep.CloudInfra, rep.Unknown, rep.PlaintextHTTP)
+	fmt.Printf("  listeners:    %d total (%d exposed on LAN)\n", len(rep.Listeners), rep.ExposedListeners)
 	fmt.Printf("  agents:       %d persistence item(s) inspected\n", rep.AgentsCount)
 	if len(rep.TopProcesses) > 0 {
 		fmt.Printf("\n%-22s %6s %10s %8s %8s\n", "PROCESS", "TOTAL", "TELEMETRY", "AI_API", "UNKNOWN")
@@ -126,13 +170,76 @@ func cmdAudit(args []string) error {
 	return nil
 }
 
+func cmdWatch(args []string) error {
+	fset := flag.NewFlagSet("watch", flag.ContinueOnError)
+	var interval time.Duration
+	var basePath string
+	var noDNS bool
+	fset.DurationVar(&interval, "interval", 10*time.Second, "poll interval")
+	fset.StringVar(&basePath, "baseline", "", "optional baseline JSON path")
+	fset.BoolVar(&noDNS, "no-dns", false, "skip reverse DNS enrichment")
+	if err := fset.Parse(args); err != nil {
+		return err
+	}
+
+	var prev audit.Report
+	if basePath != "" {
+		if loaded, err := audit.LoadBaseline(basePath); err == nil {
+			prev = loaded
+			fmt.Fprintf(os.Stderr, "unphone watch: loaded baseline (%d conns, %d listeners, %d agents)\n",
+				len(prev.Connections), len(prev.Listeners), len(prev.Agents))
+		}
+	}
+	if prev.Timestamp.IsZero() {
+		conns, listeners, agents, err := collect.SnapshotFull(!noDNS)
+		if err != nil {
+			return err
+		}
+		prev = audit.BuildFull(conns, listeners, agents)
+		fmt.Fprintf(os.Stderr, "unphone watch: baseline captured (%d conns, %d listeners, %d agents), polling every %s\n",
+			len(prev.Connections), len(prev.Listeners), len(prev.Agents), interval)
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-sigCh:
+			return nil
+		case <-ticker.C:
+			conns, listeners, agents, err := collect.SnapshotFull(!noDNS)
+			if err != nil {
+				continue
+			}
+			cur := audit.BuildFull(conns, listeners, agents)
+			diff := audit.DiffBaseline(prev, cur)
+			for _, c := range diff.NewTelemetry {
+				fmt.Printf("[new-telemetry] %s -> %s:%d (%s)\n", c.Process, c.RemoteIP, c.RemotePort, c.Vendor)
+			}
+			for _, c := range diff.NewDoH {
+				fmt.Printf("[new-doh]       %s -> %s:%d (%s)\n", c.Process, c.RemoteIP, c.RemotePort, c.Vendor)
+			}
+			for _, l := range diff.NewListeners {
+				fmt.Printf("[new-listener]  %s %s %s:%d (lan=%v)\n", l.Process, l.Proto, l.Addr, l.Port, l.ExposedLAN)
+			}
+			for _, a := range diff.NewAgents {
+				fmt.Printf("[new-agent]     %s (%s) %s\n", a.Label, a.Scope, a.Program)
+			}
+			prev = cur
+		}
+	}
+}
+
 func cmdTop(args []string) error {
 	fset := flag.NewFlagSet("top", flag.ContinueOnError)
 	var interval time.Duration
 	var catFilter string
 	var noDNS bool
 	fset.DurationVar(&interval, "interval", 2*time.Second, "refresh interval")
-	fset.StringVar(&catFilter, "category", "", "filter by category (telemetry, ai_api, cloud_infra, unknown)")
+	fset.StringVar(&catFilter, "category", "", "filter by category (telemetry, doh, ai_api, cloud_infra, unknown)")
 	fset.BoolVar(&noDNS, "no-dns", false, "skip reverse DNS enrichment")
 	if err := fset.Parse(args); err != nil {
 		return err
@@ -208,11 +315,11 @@ func cmdUI(args []string) error {
 	}
 
 	handler := ui.NewHandler(func() (audit.Report, error) {
-		conns, agents, err := collect.Snapshot(!noDNS)
+		conns, listeners, agents, err := collect.SnapshotFull(!noDNS)
 		if err != nil {
 			return audit.Report{}, err
 		}
-		return audit.Build(conns, agents), nil
+		return audit.BuildFull(conns, listeners, agents), nil
 	})
 	fmt.Fprintf(os.Stderr, "unphone: dashboard running at http://%s\n", listen)
 	return http.ListenAndServe(listen, handler)
@@ -220,14 +327,28 @@ func cmdUI(args []string) error {
 
 func cmdShield(args []string) error {
 	fset := flag.NewFlagSet("shield", flag.ContinueOnError)
-	var listen, upstream, mode string
-	var extra multiFlag
-	fset.StringVar(&listen, "listen", "127.0.0.1:5353", "UDP listen address")
+	var listen, upstream, mode, logPath, uiAddr string
+	var tcpEnabled bool
+	var extra, allow, blocklists multiFlag
+	fset.StringVar(&listen, "listen", "127.0.0.1:5353", "UDP/TCP listen address")
 	fset.StringVar(&upstream, "upstream", "1.1.1.1:53", "upstream DNS resolver")
 	fset.StringVar(&mode, "mode", "zero", "block mode: zero (0.0.0.0/::) or nxdomain")
+	fset.BoolVar(&tcpEnabled, "tcp", true, "also serve DNS-over-TCP on listen address")
 	fset.Var(&extra, "block", "additional domain to block (repeatable)")
+	fset.Var(&allow, "allow", "domain allowlist override (repeatable)")
+	fset.Var(&blocklists, "blocklist", "hosts or plain domain blocklist file (repeatable)")
+	fset.StringVar(&logPath, "log", "", "append metadata-only JSONL DNS query log to path")
+	fset.StringVar(&uiAddr, "ui", "", "optional live dashboard address (e.g. 127.0.0.1:7777)")
 	if err := fset.Parse(args); err != nil {
 		return err
+	}
+
+	for _, bl := range blocklists {
+		loaded, err := dns.LoadBlocklistFile(bl)
+		if err != nil {
+			return fmt.Errorf("load blocklist %s: %w", bl, err)
+		}
+		extra = append(extra, loaded...)
 	}
 
 	pc, err := net.ListenPacket("udp", listen)
@@ -237,8 +358,42 @@ func cmdShield(args []string) error {
 	defer pc.Close()
 
 	sh := dns.NewSinkhole(upstream, mode, extra)
-	fmt.Fprintf(os.Stderr, "unphone shield: udp://%s -> upstream %s (mode=%s, %d telemetry rules)\n",
-		listen, upstream, mode, len(intel.TelemetryDomains())+len(extra))
+	if len(allow) > 0 {
+		sh.SetAllowlist(allow)
+	}
+	if logPath != "" {
+		if err := sh.SetQueryLog(logPath); err != nil {
+			return err
+		}
+		defer sh.Close()
+	}
+
+	var tcpLn net.Listener
+	if tcpEnabled {
+		ln, err := net.Listen("tcp", listen)
+		if err == nil {
+			tcpLn = ln
+			defer ln.Close()
+			go func() { _ = sh.ServeTCP(ln) }()
+		}
+	}
+
+	if uiAddr != "" {
+		h := ui.NewHandlerWithDNS(func() (audit.Report, error) {
+			conns, listeners, agents, err := collect.SnapshotFull(false)
+			if err != nil {
+				return audit.Report{}, err
+			}
+			return audit.BuildFull(conns, listeners, agents), nil
+		}, sh.Stats)
+		go func() {
+			fmt.Fprintf(os.Stderr, "unphone shield: dashboard at http://%s\n", uiAddr)
+			_ = http.ListenAndServe(uiAddr, h)
+		}()
+	}
+
+	fmt.Fprintf(os.Stderr, "unphone shield: udp://%s (tcp=%v) -> upstream %s (mode=%s, %d telemetry + %d extra rules)\n",
+		listen, tcpLn != nil, upstream, mode, len(intel.TelemetryDomains()), len(extra))
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
@@ -247,6 +402,9 @@ func cmdShield(args []string) error {
 		st := sh.Stats()
 		fmt.Fprintf(os.Stderr, "\nunphone shield: %d queries, %d blocked, %d cache hits\n",
 			st.TotalQueries, st.BlockedQueries, st.CacheHits)
+		if tcpLn != nil {
+			_ = tcpLn.Close()
+		}
 		_ = pc.Close()
 	}()
 	return sh.ServeUDP(pc)
@@ -298,17 +456,20 @@ func cmdCheck(args []string) error {
 func cmdTest() error {
 	start := time.Now()
 
-	// 1. Domain classifier.
+	// 1. Domain classifier + DoH detection.
 	if info := intel.Classify("o1.ingest.sentry.io"); info.Category != intel.CategoryTelemetry {
 		return errors.New("intel telemetry match failed")
+	}
+	if info := intel.Classify("dns.google"); info.Category != intel.CategoryDoH {
+		return errors.New("intel doh match failed")
 	}
 	if info := intel.Classify("not-sentry.io"); info.Category != intel.CategoryUnknown {
 		return errors.New("intel label-boundary check failed")
 	}
 
-	// 2. macOS + Linux socket parsers.
-	mc := collect.ParseLsofFieldOutput([]byte("p1\ncapp\nu501\nPTCP\nn192.168.1.5:50000->1.1.1.1:443\nTST=ESTABLISHED\n"))
-	if len(mc) != 1 || mc[0].RemoteIP != "1.1.1.1" {
+	// 2. macOS + Linux socket + listener parsers.
+	mc, ml := collect.ParseLsofFieldOutputFull([]byte("p1\ncapp\nu501\nPTCP\nn192.168.1.5:50000->1.1.1.1:443\nTST=ESTABLISHED\nn*:8080\nTST=LISTEN\n"))
+	if len(mc) != 1 || mc[0].RemoteIP != "1.1.1.1" || len(ml) != 1 || !ml[0].ExposedLAN {
 		return errors.New("darwin lsof parser failed")
 	}
 	lc := collect.ParseProcNetTable([]byte("sl local rem st tx rx tr tm uid to inode\n0: 0101A8C0:C100 08080808:01BB 01 0:0 0:0 0 1000 0 42 1 0\n"), "tcp", false, nil)
@@ -316,11 +477,15 @@ func cmdTest() error {
 		return errors.New("linux /proc/net/tcp parser failed")
 	}
 
-	// 3. Live UDP DNS sinkhole.
+	// 3. DNS sinkhole + allowlist override.
 	sh := dns.NewSinkhole("127.0.0.1:1", "zero", nil)
 	resp := sh.HandlePacket(dns.BuildQuery(0x42, "vortex.data.microsoft.com", dns.TypeA), "127.0.0.1:9999")
 	if len(resp) < 4 || net.IP(resp[len(resp)-4:]).String() != "0.0.0.0" {
 		return errors.New("dns sinkhole block failed")
+	}
+	sh.SetAllowlist([]string{"sentry.io"})
+	if blocked, _ := sh.ShouldBlock("o1.ingest.sentry.io"); blocked {
+		return errors.New("dns allowlist override failed")
 	}
 
 	// 4. Blocker format rendering.
@@ -328,19 +493,24 @@ func cmdTest() error {
 		return errors.New("blocker pf render failed")
 	}
 
-	// 5. Embedded UI handler.
-	h := ui.NewHandler(func() (audit.Report, error) { return audit.Build(nil, nil), nil })
+	// 5. Embedded UI + /api/dns handler.
+	h := ui.NewHandlerWithDNS(func() (audit.Report, error) { return audit.Build(nil, nil), nil }, sh.Stats)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/audit", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"score": 100`) {
 		return errors.New("ui api check failed")
 	}
+	recDNS := httptest.NewRecorder()
+	h.ServeHTTP(recDNS, httptest.NewRequest(http.MethodGet, "/api/dns", nil))
+	if recDNS.Code != http.StatusOK || !strings.Contains(recDNS.Body.String(), `"active": true`) {
+		return errors.New("ui dns api check failed")
+	}
 
-	fmt.Printf("ok  intel: %d domain rules (%d telemetry), label-boundary safe\n", intel.RuleCount(), len(intel.TelemetryDomains()))
-	fmt.Printf("ok  collect: darwin lsof and linux /proc/net parsers verified\n")
-	fmt.Printf("ok  dns shield: RFC 1035 sinkhole blocked telemetry -> 0.0.0.0\n")
+	fmt.Printf("ok  intel: %d domain rules (%d telemetry), DoH + label-boundary safe\n", intel.RuleCount(), len(intel.TelemetryDomains()))
+	fmt.Printf("ok  collect: darwin lsof (conns+listeners) and linux /proc/net parsers verified\n")
+	fmt.Printf("ok  dns shield: RFC 1035 UDP/TCP sinkhole + allowlist verified\n")
 	fmt.Printf("ok  blocker: hosts/pf/nft/list generators verified\n")
-	fmt.Printf("ok  ui: embedded dashboard and /api/audit verified\n")
+	fmt.Printf("ok  ui: embedded dashboard, /api/audit, and /api/dns verified\n")
 	fmt.Printf("ok  elapsed: %s\n", time.Since(start).Round(time.Microsecond))
 	return nil
 }

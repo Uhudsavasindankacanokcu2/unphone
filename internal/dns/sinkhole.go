@@ -1,10 +1,14 @@
 package dns
 
 import (
+	"bufio"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -52,11 +56,12 @@ type cacheItem struct {
 	exp  time.Time
 }
 
-// Sinkhole is a zero-dependency RFC 1035 UDP DNS forwarder and telemetry blocker.
+// Sinkhole is a zero-dependency RFC 1035 UDP/TCP DNS forwarder and telemetry blocker.
 type Sinkhole struct {
 	upstream   string
 	mode       string // "zero" or "nxdomain"
 	extraBlock map[string]bool
+	allowlist  map[string]bool
 
 	total   atomic.Int64
 	blocked atomic.Int64
@@ -70,6 +75,7 @@ type Sinkhole struct {
 	evFull  bool
 	evCap   int
 	timeout time.Duration
+	logFile *os.File
 }
 
 // NewSinkhole constructs a DNS sinkhole forwarding allowed queries to upstream.
@@ -83,7 +89,7 @@ func NewSinkhole(upstream, mode string, extraDomains []string) *Sinkhole {
 	}
 	extra := make(map[string]bool, len(extraDomains))
 	for _, d := range extraDomains {
-		clean := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(d), "."))
+		clean := normalizeDomain(d)
 		if clean != "" {
 			extra[clean] = true
 		}
@@ -92,6 +98,7 @@ func NewSinkhole(upstream, mode string, extraDomains []string) *Sinkhole {
 		upstream:   upstream,
 		mode:       mode,
 		extraBlock: extra,
+		allowlist:  make(map[string]bool),
 		counts:     make(map[string]int64),
 		cache:      make(map[string]cacheItem),
 		events:     make([]Event, 128),
@@ -100,25 +107,120 @@ func NewSinkhole(upstream, mode string, extraDomains []string) *Sinkhole {
 	}
 }
 
-// ShouldBlock checks whether domain matches built-in telemetry rules or extraBlock.
+// SetAllowlist configures domains (and their subdomains) that bypass blocking.
+func (s *Sinkhole) SetAllowlist(domains []string) {
+	m := make(map[string]bool, len(domains))
+	for _, d := range domains {
+		if clean := normalizeDomain(d); clean != "" {
+			m[clean] = true
+		}
+	}
+	s.mu.Lock()
+	s.allowlist = m
+	s.mu.Unlock()
+}
+
+// SetQueryLog enables appending metadata-only JSONL DNS events to path.
+func (s *Sinkhole) SetQueryLog(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.logFile != nil {
+		_ = s.logFile.Close()
+	}
+	s.logFile = f
+	s.mu.Unlock()
+	return nil
+}
+
+// Close closes any open query log file.
+func (s *Sinkhole) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.logFile != nil {
+		err := s.logFile.Close()
+		s.logFile = nil
+		return err
+	}
+	return nil
+}
+
+// LoadBlocklistFile parses hosts-format (0.0.0.0/127.0.0.1 domain) or plain domain list files.
+func LoadBlocklistFile(path string) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	var out []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := sc.Text()
+		if idx := strings.IndexByte(line, '#'); idx >= 0 {
+			line = line[:idx]
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) >= 2 && (fields[0] == "0.0.0.0" || fields[0] == "127.0.0.1" || fields[0] == "::") {
+			for _, d := range fields[1:] {
+				if clean := normalizeDomain(d); clean != "" && clean != "localhost" {
+					out = append(out, clean)
+				}
+			}
+			continue
+		}
+		if clean := normalizeDomain(fields[0]); clean != "" && !strings.Contains(clean, ":") {
+			out = append(out, clean)
+		}
+	}
+	return out, sc.Err()
+}
+
+// ShouldBlock checks allowlist first, then extraBlock and built-in telemetry rules.
 func (s *Sinkhole) ShouldBlock(domain string) (bool, intel.Info) {
-	d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	d := normalizeDomain(domain)
 	if d == "" {
 		return false, intel.Info{}
 	}
-	cur := d
-	for {
-		if s.extraBlock[cur] {
-			return true, intel.Info{Category: intel.CategoryTelemetry, Vendor: "Custom", Rule: cur, Severity: "high"}
-		}
-		dot := strings.IndexByte(cur, '.')
-		if dot < 0 || dot+1 >= len(cur) {
-			break
-		}
-		cur = cur[dot+1:]
+
+	s.mu.Lock()
+	allowed := matchDomainMap(d, s.allowlist)
+	s.mu.Unlock()
+	if allowed {
+		return false, intel.Info{Category: intel.CategoryUnknown, Vendor: "Allowlisted", Severity: "info"}
+	}
+
+	if matchDomainMap(d, s.extraBlock) {
+		return true, intel.Info{Category: intel.CategoryTelemetry, Vendor: "Custom", Rule: d, Severity: "high"}
 	}
 	info := intel.Classify(d)
 	return info.Category == intel.CategoryTelemetry, info
+}
+
+func matchDomainMap(d string, m map[string]bool) bool {
+	if len(m) == 0 {
+		return false
+	}
+	cur := d
+	for {
+		if m[cur] {
+			return true
+		}
+		dot := strings.IndexByte(cur, '.')
+		if dot < 0 || dot+1 >= len(cur) {
+			return false
+		}
+		cur = cur[dot+1:]
+	}
+}
+
+func normalizeDomain(d string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(d), "."))
 }
 
 // Stats returns a snapshot of query counters and top blocked domains.
@@ -181,8 +283,44 @@ func (s *Sinkhole) ServeUDP(pc net.PacketConn) error {
 	}
 }
 
+// ServeTCP serves RFC 1035 2-byte length-prefixed DNS-over-TCP queries until ln is closed.
+func (s *Sinkhole) ServeTCP(ln net.Listener) error {
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		go func(c net.Conn) {
+			defer c.Close()
+			_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+			var lenBuf [2]byte
+			if _, err := io.ReadFull(c, lenBuf[:]); err != nil {
+				return
+			}
+			qlen := int(binary.BigEndian.Uint16(lenBuf[:]))
+			if qlen < 12 || qlen > 4096 {
+				return
+			}
+			query := make([]byte, qlen)
+			if _, err := io.ReadFull(c, query); err != nil {
+				return
+			}
+			resp := s.HandlePacket(query, c.RemoteAddr().String())
+			if len(resp) == 0 {
+				return
+			}
+			var rlen [2]byte
+			binary.BigEndian.PutUint16(rlen[:], uint16(len(resp)))
+			_, _ = c.Write(append(rlen[:], resp...))
+		}(conn)
+	}
+}
+
 // HandlePacket parses a raw DNS query, blocks telemetry domains locally, or
-// forwards allowed queries upstream with a bounded TTL cache.
+// forwards allowed queries upstream (with TCP fallback on TC=1) and caches by real TTL.
 func (s *Sinkhole) HandlePacket(query []byte, client string) []byte {
 	domain, qtype, qend, err := ParseQuestion(query)
 	if err != nil {
@@ -227,15 +365,22 @@ func (s *Sinkhole) HandlePacket(query []byte, client string) []byte {
 	if err != nil {
 		return buildServFail(query, qend)
 	}
+	// If upstream set TC (truncated) bit, retry over TCP.
+	if len(resp) >= 12 && (resp[2]&0x02) != 0 {
+		if tcpResp, terr := s.forwardTCP(query); terr == nil && len(tcpResp) >= 12 {
+			resp = tcpResp
+		}
+	}
 
 	if len(resp) >= 12 {
+		ttl := extractMinTTL(resp)
 		s.mu.Lock()
 		if len(s.cache) > 4096 {
 			s.cache = make(map[string]cacheItem)
 		}
 		store := make([]byte, len(resp))
 		copy(store, resp)
-		s.cache[cacheKey] = cacheItem{resp: store, exp: now.Add(30 * time.Second)}
+		s.cache[cacheKey] = cacheItem{resp: store, exp: now.Add(ttl)}
 		s.mu.Unlock()
 	}
 	return resp
@@ -259,6 +404,74 @@ func (s *Sinkhole) forwardUDP(query []byte) ([]byte, error) {
 	return buf[:n], nil
 }
 
+func (s *Sinkhole) forwardTCP(query []byte) ([]byte, error) {
+	conn, err := net.DialTimeout("tcp", s.upstream, s.timeout)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(s.timeout))
+	var lenBuf [2]byte
+	binary.BigEndian.PutUint16(lenBuf[:], uint16(len(query)))
+	if _, err := conn.Write(append(lenBuf[:], query...)); err != nil {
+		return nil, err
+	}
+	if _, err := io.ReadFull(conn, lenBuf[:]); err != nil {
+		return nil, err
+	}
+	rlen := int(binary.BigEndian.Uint16(lenBuf[:]))
+	if rlen < 12 || rlen > 65535 {
+		return nil, errors.New("invalid upstream tcp dns length")
+	}
+	resp := make([]byte, rlen)
+	if _, err := io.ReadFull(conn, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+func extractMinTTL(pkt []byte) time.Duration {
+	if len(pkt) < 12 {
+		return 30 * time.Second
+	}
+	qd := int(binary.BigEndian.Uint16(pkt[4:6]))
+	an := int(binary.BigEndian.Uint16(pkt[6:8]))
+	pos := 12
+	for i := 0; i < qd; i++ {
+		_, next, err := DecodeName(pkt, pos)
+		if err != nil || next+4 > len(pkt) {
+			return 30 * time.Second
+		}
+		pos = next + 4
+	}
+	minTTL := uint32(0)
+	for i := 0; i < an && i < 32; i++ {
+		_, next, err := DecodeName(pkt, pos)
+		if err != nil || next+10 > len(pkt) {
+			break
+		}
+		ttl := binary.BigEndian.Uint32(pkt[next+4 : next+8])
+		rdlen := int(binary.BigEndian.Uint16(pkt[next+8 : next+10]))
+		if i == 0 || ttl < minTTL {
+			minTTL = ttl
+		}
+		pos = next + 10 + rdlen
+		if pos > len(pkt) {
+			break
+		}
+	}
+	if minTTL == 0 {
+		return 30 * time.Second
+	}
+	if minTTL < 15 {
+		return 15 * time.Second
+	}
+	if minTTL > 300 {
+		return 300 * time.Second
+	}
+	return time.Duration(minTTL) * time.Second
+}
+
 func (s *Sinkhole) recordEvent(e Event) {
 	s.mu.Lock()
 	s.events[s.evNext] = e
@@ -266,6 +479,12 @@ func (s *Sinkhole) recordEvent(e Event) {
 	if s.evNext >= s.evCap {
 		s.evNext = 0
 		s.evFull = true
+	}
+	lf := s.logFile
+	if lf != nil {
+		if b, err := json.Marshal(e); err == nil {
+			_, _ = lf.Write(append(b, '\n'))
+		}
 	}
 	s.mu.Unlock()
 }
@@ -364,35 +583,33 @@ func BuildQuery(id uint16, domain string, qtype uint16) []byte {
 func BuildSinkholeResponse(query []byte, qtype uint16, qend int, mode string) []byte {
 	resp := make([]byte, qend)
 	copy(resp, query[:qend])
-	// QR=1, AA=0, TC=0, RD=1, RA=1
 	rd := query[2] & 0x01
 	resp[2] = 0x80 | rd
 	if mode == "nxdomain" {
-		resp[3] = 0x83 // RA=1, RCODE=3 (NXDOMAIN)
+		resp[3] = 0x83
 		binary.BigEndian.PutUint16(resp[6:8], 0)
 		return resp
 	}
 
-	resp[3] = 0x80 // RA=1, RCODE=0 (NOERROR)
+	resp[3] = 0x80
 	switch qtype {
 	case TypeA:
-		binary.BigEndian.PutUint16(resp[6:8], 1) // ANCOUNT=1
-		resp = append(resp, 0xC0, 0x0C)          // pointer to QNAME
-		resp = append(resp, 0x00, 0x01)          // TYPE A
-		resp = append(resp, 0x00, 0x01)          // CLASS IN
+		binary.BigEndian.PutUint16(resp[6:8], 1)
+		resp = append(resp, 0xC0, 0x0C)
+		resp = append(resp, 0x00, 0x01)
+		resp = append(resp, 0x00, 0x01)
 		resp = append(resp, 0x00, 0x00, 0x00, 60)
-		resp = append(resp, 0x00, 0x04) // RDLENGTH 4
-		resp = append(resp, 0, 0, 0, 0) // 0.0.0.0
+		resp = append(resp, 0x00, 0x04)
+		resp = append(resp, 0, 0, 0, 0)
 	case TypeAAAA:
 		binary.BigEndian.PutUint16(resp[6:8], 1)
 		resp = append(resp, 0xC0, 0x0C)
-		resp = append(resp, 0x00, 28) // TYPE AAAA
+		resp = append(resp, 0x00, 28)
 		resp = append(resp, 0x00, 0x01)
 		resp = append(resp, 0x00, 0x00, 0x00, 60)
 		resp = append(resp, 0x00, 16)
-		resp = append(resp, make([]byte, 16)...) // ::
+		resp = append(resp, make([]byte, 16)...)
 	default:
-		// Return NXDOMAIN for HTTPS/SVCB/other types so clients fail fast.
 		resp[3] = 0x83
 		binary.BigEndian.PutUint16(resp[6:8], 0)
 	}
@@ -403,6 +620,6 @@ func buildServFail(query []byte, qend int) []byte {
 	resp := make([]byte, qend)
 	copy(resp, query[:qend])
 	resp[2] = 0x80 | (query[2] & 0x01)
-	resp[3] = 0x82 // SERVFAIL
+	resp[3] = 0x82
 	return resp
 }

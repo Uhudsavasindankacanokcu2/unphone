@@ -13,11 +13,11 @@ Live outbound egress monitor, telemetry snitch, and local DNS sinkhole for macOS
 
 ## Features
 
-- **Cross-platform socket audit:** maps active TCP/UDP connections back to process names and binary paths on macOS (`lsof`/`ps`) and Linux (`/proc/net/*` + `/proc/<pid>/fd`). Audits persistence items (`LaunchAgents` / systemd user units).
-- **Offline telemetry classifier:** 201 label-boundary-safe domain suffix rules (165 telemetry) covering Apple, Microsoft/VS Code, Adobe, Google Analytics/Firebase/Ads, Sentry, Datadog, Amplitude, Mixpanel, Segment, PostHog, NVIDIA, Logitech, Samsung/LG/Roku TVs, Xiaomi, Tuya, ByteDance, Meta, plus AI API providers (`anthropic`, `openai`, `gemini`, `deepseek`, `openrouter`, `xai`, `groq`, `cursor`, `copilot`) and cloud infrastructure.
-- **Privacy score & exports:** transparent 0-100 score (`unphone audit`, `--json`, `--md`).
-- **Live TUI & embedded Web UI:** `unphone top` for terminal monitoring, `unphone ui` for a zero-CDN dark-mode SVG topology dashboard (`127.0.0.1:7777`).
-- **Zero-dependency DNS sinkhole:** `unphone shield` runs an RFC 1035 UDP DNS forwarder (`zero` or `nxdomain` mode) with bounded TTL cache and pointer-loop protection.
+- **Cross-platform socket & listener audit:** maps active TCP/UDP connections and LAN-exposed listening sockets back to process names and binary paths on macOS (`lsof`/`ps`) and Linux (`/proc/net/*` + `/proc/<pid>/fd`). Audits persistence items (`LaunchAgents`, `LaunchDaemons`, and systemd units) with binary-existence, suspicious-path, and telemetry-keyword checks.
+- **Offline telemetry & DoH classifier:** 300+ label-boundary-safe domain suffix rules covering major OS, browser, SaaS, developer-tool, ad-network, smart-TV ACR telemetry plus DNS-over-HTTPS bypass resolvers (`dns.google`, `cloudflare-dns.com`, `dns.quad9.net`, etc.), AI API providers, and cloud infrastructure.
+- **Privacy score, baselines & watch:** transparent 0-100 score (`unphone audit`, `--json`, `--md`), baseline drift comparison (`--save-baseline`, `--diff`), and live `unphone watch` alerts.
+- **Live TUI & embedded Web UI:** `unphone top` for terminal monitoring, `unphone ui` for a zero-CDN dark-mode SVG topology dashboard (`127.0.0.1:7777`) with live search, DoH filter, listeners, agent risk badges, DNS stats, and one-click Copy `hosts`/`pf`.
+- **Zero-dependency DNS sinkhole:** `unphone shield` runs an RFC 1035 UDP/TCP DNS forwarder (`zero` or `nxdomain` mode) with `TC=1` TCP fallback, real-TTL cache, `--allow` overrides, hosts/plain `--blocklist` files, optional JSONL `--log`, and integrated `--ui`.
 - **Reversible blocklists:** `unphone rules` outputs `/etc/hosts` (with atomic apply + `.unphone.bak`), macOS `pf` anchor rules, Linux `nftables` rulesets, or plain domain lists.
 
 ## Install

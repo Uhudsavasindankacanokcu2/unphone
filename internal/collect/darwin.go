@@ -10,35 +10,41 @@ import (
 	"strings"
 )
 
-func collectDarwin() ([]Connection, error) {
+func collectDarwinFull() ([]Connection, []Listener, error) {
 	out, err := exec.Command("lsof", "-nP", "-iTCP", "-iUDP", "-F", "pcuPnT").Output()
 	if err != nil {
-		// lsof can return exit code 1 when some rows are inaccessible; still parse stdout if non-empty.
 		if len(out) == 0 {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	conns := ParseLsofFieldOutput(out)
+	conns, listeners := ParseLsofFieldOutputFull(out)
 	binPaths := darwinProcessPaths()
 	for i := range conns {
 		if p, ok := binPaths[conns[i].PID]; ok {
 			conns[i].BinaryPath = p
 		}
 	}
-	return conns, nil
+	return conns, listeners, nil
 }
 
 // ParseLsofFieldOutput parses `lsof -nP -iTCP -iUDP -F pcuPnT` output into active
 // remote connections (skipping LISTEN sockets and wildcard endpoints).
 func ParseLsofFieldOutput(raw []byte) []Connection {
+	conns, _ := ParseLsofFieldOutputFull(raw)
+	return conns
+}
+
+// ParseLsofFieldOutputFull returns both active remote connections and listening sockets.
+func ParseLsofFieldOutputFull(raw []byte) ([]Connection, []Listener) {
 	var (
-		conns   []Connection
-		curPID  int
-		curProc string
-		curUser string
-		curProt string
-		curName string
-		curSt   string
+		conns     []Connection
+		listeners []Listener
+		curPID    int
+		curProc   string
+		curUser   string
+		curProt   string
+		curName   string
+		curSt     string
 	)
 
 	flush := func() {
@@ -46,6 +52,19 @@ func ParseLsofFieldOutput(raw []byte) []Connection {
 			return
 		}
 		if curSt == "LISTEN" {
+			addr, port, ok := splitListenEndpoint(curName)
+			if ok && port > 0 {
+				listeners = append(listeners, Listener{
+					PID:        curPID,
+					Process:    curProc,
+					Proto:      strings.ToLower(curProt),
+					Addr:       addr,
+					Port:       port,
+					ExposedLAN: isExposedBind(addr),
+				})
+			}
+			curName = ""
+			curSt = ""
 			return
 		}
 		localAddr, remIP, remPort, ok := splitLsofName(curName)
@@ -102,7 +121,34 @@ func ParseLsofFieldOutput(raw []byte) []Connection {
 		}
 	}
 	flush()
-	return conns
+	return conns, listeners
+}
+
+func splitListenEndpoint(name string) (string, int, bool) {
+	s := strings.TrimSpace(name)
+	if strings.Contains(s, "->") {
+		return "", 0, false
+	}
+	if strings.HasPrefix(s, "[") {
+		closeIdx := strings.IndexByte(s, ']')
+		if closeIdx < 0 || closeIdx+2 > len(s) || s[closeIdx+1] != ':' {
+			return "", 0, false
+		}
+		port, err := strconv.Atoi(s[closeIdx+2:])
+		if err != nil {
+			return "", 0, false
+		}
+		return s[1:closeIdx], port, true
+	}
+	colon := strings.LastIndexByte(s, ':')
+	if colon < 0 || colon+1 >= len(s) {
+		return "", 0, false
+	}
+	port, err := strconv.Atoi(s[colon+1:])
+	if err != nil {
+		return "", 0, false
+	}
+	return s[:colon], port, true
 }
 
 func splitLsofName(name string) (localAddr, remIP string, remPort int, ok bool) {
@@ -169,6 +215,7 @@ func discoverLaunchAgents() []LaunchAgent {
 		scope string
 	}{
 		{path: "/Library/LaunchAgents", scope: "system"},
+		{path: "/Library/LaunchDaemons", scope: "daemon"},
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		dirs = append(dirs, struct {
@@ -189,17 +236,23 @@ func discoverLaunchAgents() []LaunchAgent {
 			full := filepath.Join(d.path, e.Name())
 			label := strings.TrimSuffix(e.Name(), ".plist")
 			prog := ""
+			var runAtLoad, keepAlive bool
 			if raw, err := os.ReadFile(full); err == nil {
-				prog = extractPlistString(string(raw), "Program")
+				xml := string(raw)
+				prog = extractPlistString(xml, "Program")
 				if prog == "" {
-					prog = extractPlistFirstArg(string(raw))
+					prog = extractPlistFirstArg(xml)
 				}
+				runAtLoad = extractPlistBool(xml, "RunAtLoad")
+				keepAlive = extractPlistBool(xml, "KeepAlive")
 			}
 			agents = append(agents, LaunchAgent{
-				Label:   label,
-				Path:    full,
-				Program: prog,
-				Scope:   d.scope,
+				Label:     label,
+				Path:      full,
+				Program:   prog,
+				Scope:     d.scope,
+				RunAtLoad: runAtLoad,
+				KeepAlive: keepAlive,
 			})
 		}
 	}
@@ -219,6 +272,16 @@ func extractPlistString(xml, key string) string {
 		return ""
 	}
 	return strings.TrimSpace(rest[s+len("<string>") : e])
+}
+
+func extractPlistBool(xml, key string) bool {
+	needle := "<key>" + key + "</key>"
+	idx := strings.Index(xml, needle)
+	if idx < 0 {
+		return false
+	}
+	rest := strings.TrimSpace(xml[idx+len(needle):])
+	return strings.HasPrefix(rest, "<true/>") || strings.HasPrefix(rest, "<true />")
 }
 
 func extractPlistFirstArg(xml string) string {

@@ -12,19 +12,22 @@ import (
 
 // Report captures a deterministic privacy exposure snapshot.
 type Report struct {
-	Timestamp     time.Time             `json:"timestamp"`
-	Score         int                   `json:"score"`
-	Grade         string                `json:"grade"`
-	TotalConns    int                   `json:"total_connections"`
-	Telemetry     int                   `json:"telemetry_connections"`
-	AIAPI         int                   `json:"ai_api_connections"`
-	CloudInfra    int                   `json:"cloud_infra_connections"`
-	Unknown       int                   `json:"unknown_connections"`
-	PlaintextHTTP int                   `json:"plaintext_http_connections"`
-	AgentsCount   int                   `json:"persistence_agents"`
-	TopProcesses  []ProcessSummary      `json:"top_processes"`
-	Connections   []collect.Connection  `json:"connections"`
-	Agents        []collect.LaunchAgent `json:"agents,omitempty"`
+	Timestamp        time.Time             `json:"timestamp"`
+	Score            int                   `json:"score"`
+	Grade            string                `json:"grade"`
+	TotalConns       int                   `json:"total_connections"`
+	Telemetry        int                   `json:"telemetry_connections"`
+	DoH              int                   `json:"doh_connections"`
+	AIAPI            int                   `json:"ai_api_connections"`
+	CloudInfra       int                   `json:"cloud_infra_connections"`
+	Unknown          int                   `json:"unknown_connections"`
+	PlaintextHTTP    int                   `json:"plaintext_http_connections"`
+	ExposedListeners int                   `json:"exposed_listeners"`
+	AgentsCount      int                   `json:"persistence_agents"`
+	TopProcesses     []ProcessSummary      `json:"top_processes"`
+	Connections      []collect.Connection  `json:"connections"`
+	Listeners        []collect.Listener    `json:"listeners,omitempty"`
+	Agents           []collect.LaunchAgent `json:"agents,omitempty"`
 }
 
 // ProcessSummary aggregates outbound activity for one process.
@@ -38,11 +41,17 @@ type ProcessSummary struct {
 
 // Build computes a transparent 0-100 privacy score (100 = cleanest).
 func Build(conns []collect.Connection, agents []collect.LaunchAgent) Report {
+	return BuildFull(conns, nil, agents)
+}
+
+// BuildFull computes a privacy report including listening socket exposure.
+func BuildFull(conns []collect.Connection, listeners []collect.Listener, agents []collect.LaunchAgent) Report {
 	r := Report{
 		Timestamp:   time.Now().UTC(),
 		TotalConns:  len(conns),
 		AgentsCount: len(agents),
 		Connections: conns,
+		Listeners:   listeners,
 		Agents:      agents,
 	}
 
@@ -61,6 +70,8 @@ func Build(conns []collect.Connection, agents []collect.LaunchAgent) Report {
 		case intel.CategoryTelemetry:
 			r.Telemetry++
 			pm.Telemetry++
+		case intel.CategoryDoH:
+			r.DoH++
 		case intel.CategoryAIAPI:
 			r.AIAPI++
 			pm.AIAPI++
@@ -69,6 +80,18 @@ func Build(conns []collect.Connection, agents []collect.LaunchAgent) Report {
 		case intel.CategoryUnknown:
 			r.Unknown++
 			pm.Unknown++
+		}
+	}
+
+	suspiciousAgents := 0
+	for _, a := range agents {
+		if a.SuspiciousPath {
+			suspiciousAgents++
+		}
+	}
+	for _, l := range listeners {
+		if l.ExposedLAN {
+			r.ExposedListeners++
 		}
 	}
 
@@ -87,6 +110,8 @@ func Build(conns []collect.Connection, agents []collect.LaunchAgent) Report {
 	score -= min(r.Telemetry*8, 48)
 	score -= min(r.PlaintextHTTP*6, 18)
 	score -= min(r.Unknown*2, 20)
+	score -= min(r.ExposedListeners*3, 12)
+	score -= min(suspiciousAgents*10, 20)
 	if r.AgentsCount > 10 {
 		score -= min((r.AgentsCount - 10), 14)
 	}
@@ -114,8 +139,9 @@ func RenderMarkdown(r Report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# unphone privacy audit\n\n")
 	fmt.Fprintf(&b, "- Score: **%d/100** (Grade %s)\n", r.Score, r.Grade)
-	fmt.Fprintf(&b, "- Active remote connections: %d (telemetry: %d, ai_api: %d, plaintext HTTP: %d, unknown: %d)\n",
-		r.TotalConns, r.Telemetry, r.AIAPI, r.PlaintextHTTP, r.Unknown)
+	fmt.Fprintf(&b, "- Active remote connections: %d (telemetry: %d, doh: %d, ai_api: %d, plaintext HTTP: %d, unknown: %d)\n",
+		r.TotalConns, r.Telemetry, r.DoH, r.AIAPI, r.PlaintextHTTP, r.Unknown)
+	fmt.Fprintf(&b, "- Listening sockets exposed on LAN: %d\n", r.ExposedListeners)
 	fmt.Fprintf(&b, "- Persistence agents inspected: %d\n\n", r.AgentsCount)
 
 	if len(r.TopProcesses) > 0 {

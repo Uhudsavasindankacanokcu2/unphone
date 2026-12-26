@@ -17,9 +17,10 @@ type inodeOwner struct {
 	exe  string
 }
 
-func collectLinux() ([]Connection, error) {
+func collectLinuxFull() ([]Connection, []Listener, error) {
 	inodes := scanProcSocketInodes()
 	var conns []Connection
+	var listeners []Listener
 	sources := []struct {
 		path  string
 		proto string
@@ -36,15 +37,22 @@ func collectLinux() ([]Connection, error) {
 		if err != nil {
 			continue
 		}
-		parsed := ParseProcNetTable(raw, src.proto, src.v6, inodes)
+		parsed, lst := parseProcNetTableFull(raw, src.proto, src.v6, inodes)
 		conns = append(conns, parsed...)
+		listeners = append(listeners, lst...)
 	}
-	return conns, nil
+	return conns, listeners, nil
 }
 
 // ParseProcNetTable parses Linux /proc/net/{tcp,tcp6,udp,udp6} tables.
 func ParseProcNetTable(raw []byte, proto string, v6 bool, inodes map[string]inodeOwner) []Connection {
+	conns, _ := parseProcNetTableFull(raw, proto, v6, inodes)
+	return conns
+}
+
+func parseProcNetTableFull(raw []byte, proto string, v6 bool, inodes map[string]inodeOwner) ([]Connection, []Listener) {
 	var conns []Connection
+	var listeners []Listener
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	first := true
 	for sc.Scan() {
@@ -57,10 +65,21 @@ func ParseProcNetTable(raw []byte, proto string, v6 bool, inodes map[string]inod
 			continue
 		}
 		stateHex := fields[3]
+		localIP, localPort, okL := parseProcAddr(fields[1], v6)
 		if stateHex == "0A" { // TCP_LISTEN
+			if okL && localPort > 0 {
+				owner := inodes[fields[9]]
+				listeners = append(listeners, Listener{
+					PID:        owner.pid,
+					Process:    owner.comm,
+					Proto:      proto,
+					Addr:       localIP,
+					Port:       localPort,
+					ExposedLAN: isExposedBind(localIP),
+				})
+			}
 			continue
 		}
-		localAddr, _, okL := parseProcAddr(fields[1], v6)
 		remIP, remPort, okR := parseProcAddr(fields[2], v6)
 		if !okL || !okR || remPort == 0 || remIP == "0.0.0.0" || remIP == "::" {
 			continue
@@ -72,13 +91,13 @@ func ParseProcNetTable(raw []byte, proto string, v6 bool, inodes map[string]inod
 			Process:    owner.comm,
 			BinaryPath: owner.exe,
 			Proto:      proto,
-			LocalAddr:  localAddr,
+			LocalAddr:  localIP,
 			RemoteIP:   remIP,
 			RemotePort: remPort,
 			State:      tcpStateName(stateHex),
 		})
 	}
-	return conns
+	return conns, listeners
 }
 
 func parseProcAddr(hexPair string, v6 bool) (string, int, bool) {
@@ -173,38 +192,50 @@ func scanProcSocketInodes() map[string]inodeOwner {
 }
 
 func discoverSystemdUserUnits() []LaunchAgent {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil
+	var dirs []struct {
+		path  string
+		scope string
 	}
-	dir := filepath.Join(home, ".config", "systemd", "user")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, struct {
+			path  string
+			scope string
+		}{path: filepath.Join(home, ".config", "systemd", "user"), scope: "user"})
 	}
+	dirs = append(dirs, struct {
+		path  string
+		scope string
+	}{path: "/etc/systemd/system", scope: "system"})
+
 	var agents []LaunchAgent
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".service") {
+	for _, d := range dirs {
+		entries, err := os.ReadDir(d.path)
+		if err != nil {
 			continue
 		}
-		full := filepath.Join(dir, e.Name())
-		prog := ""
-		if raw, err := os.ReadFile(full); err == nil {
-			sc := bufio.NewScanner(bytes.NewReader(raw))
-			for sc.Scan() {
-				line := strings.TrimSpace(sc.Text())
-				if strings.HasPrefix(line, "ExecStart=") {
-					prog = strings.TrimPrefix(line, "ExecStart=")
-					break
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".service") {
+				continue
+			}
+			full := filepath.Join(d.path, e.Name())
+			prog := ""
+			if raw, err := os.ReadFile(full); err == nil {
+				sc := bufio.NewScanner(bytes.NewReader(raw))
+				for sc.Scan() {
+					line := strings.TrimSpace(sc.Text())
+					if strings.HasPrefix(line, "ExecStart=") {
+						prog = strings.TrimPrefix(line, "ExecStart=")
+						break
+					}
 				}
 			}
+			agents = append(agents, LaunchAgent{
+				Label:   strings.TrimSuffix(e.Name(), ".service"),
+				Path:    full,
+				Program: prog,
+				Scope:   d.scope,
+			})
 		}
-		agents = append(agents, LaunchAgent{
-			Label:   strings.TrimSuffix(e.Name(), ".service"),
-			Path:    full,
-			Program: prog,
-			Scope:   "user",
-		})
 	}
 	return agents
 }

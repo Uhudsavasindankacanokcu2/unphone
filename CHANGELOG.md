@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.0 - 2026-12-26
+
+- **DoH detection & 300+ rules:** added `doh` classification for major DNS-over-HTTPS resolvers (domains + well-known resolver IPs) and expanded curated telemetry rules covering OpenTelemetry/Grafana/Honeycomb/Splunk/Elastic, Reddit/Snap/Pinterest/Quora pixels, Windows/Edge/Apple Siri/Spotlight, Raycast/Notion/Figma/Linear/Vercel/Cursor/Windsurf, and Vizio/Sony/Hisense/TCL ACR.
+- **DNS Shield v1.1:** added RFC 1035 DNS-over-TCP serving + `TC=1` upstream TCP fallback, label-boundary-safe `--allow` overrides, hosts/plain `--blocklist` file loader, real minimum RR TTL caching (`15s..300s`), JSONL `--log`, and unified `--ui <addr>` live dashboard.
+- **Listeners, persistence enrichment & drift watch:** inspects LAN-exposed listening sockets (`lsof` `LISTEN` / `/proc/net`), enriches macOS `LaunchAgents`/`LaunchDaemons` and Linux systemd units with `run_at_load`/`keep_alive`/missing-binary/suspicious-path/telemetry flags, and adds `unphone audit --save-baseline/--diff` plus `unphone watch`.
+- **Upgraded dashboard:** live search filter, DoH category filter, Listening Sockets panel, Persistence Agents risk badges, live DNS Shield stats panel (`/api/dns`), and one-click Copy `hosts`/`pf` buttons.
+
 ## v1.0.0 - 2026-12-26
 
 Initial production release.
