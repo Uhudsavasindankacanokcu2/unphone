@@ -73,6 +73,19 @@ func TestRenderFormats(t *testing.T) {
 	if err != nil || !strings.Contains(h6, "0.0.0.0 a.telemetry.test\n:: a.telemetry.test\n") {
 		t.Fatalf("unexpected hosts6 output: err=%v out=%s", err, h6)
 	}
+	cdns, err := Render("coredns", domains)
+	if err != nil {
+		t.Fatalf("coredns error: %v", err)
+	}
+	if !strings.Contains(cdns, "# unphone CoreDNS hosts blocklist\n") ||
+		!strings.Contains(cdns, "hosts {\n") ||
+		!strings.Contains(cdns, "    0.0.0.0 a.telemetry.test\n") ||
+		!strings.Contains(cdns, "    :: a.telemetry.test\n") ||
+		!strings.Contains(cdns, "    0.0.0.0 b.telemetry.test\n") ||
+		!strings.Contains(cdns, "    :: b.telemetry.test\n") ||
+		!strings.Contains(cdns, "    fallthrough\n}\n") {
+		t.Fatalf("unexpected coredns output: err=%v out=%s", err, cdns)
+	}
 }
 
 func TestHostsMergeApplyRollback(t *testing.T) {

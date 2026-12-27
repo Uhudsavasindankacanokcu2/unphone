@@ -38,7 +38,7 @@ Usage:
   unphone top [--interval 2s] [--category cat]         Live terminal monitor of outbound sockets
   unphone ui [--listen 127.0.0.1:7777]                 Open local zero-CDN topology dashboard
   unphone shield [flags]                               Run local UDP/TCP DNS sinkhole (+ DoH/DoT upstream)
-  unphone rules [--format fmt] [--resolve]             Export reversible blocklist rules (hosts/hosts6/pf/nft/dnsmasq/unbound/adguard/sing-box/clash/lsrules/rpz)
+  unphone rules [--format fmt] [--resolve]             Export reversible blocklist rules (hosts/hosts6/pf/nft/dnsmasq/unbound/adguard/coredns/sing-box/clash/lsrules/rpz)
   unphone doctor [--json]                              Check system DNS, /etc/hosts block, DoH sockets, and local ports
   unphone check <domain|ip>                            Classify a single domain or IP
   unphone test                                         Run offline self-verification suite
@@ -433,7 +433,7 @@ func cmdRules(args []string) error {
 	var format, applyPath, removePath string
 	var resolveIPs, dualStackIPv6 bool
 	var extra multiFlag
-	fset.StringVar(&format, "format", "hosts", "output format: hosts, hosts6, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, lsrules, rpz, or list")
+	fset.StringVar(&format, "format", "hosts", "output format: hosts, hosts6, pf, nft, dnsmasq, unbound, adguard, coredns, sing-box, clash, lsrules, rpz, or list")
 	fset.Var(&extra, "extra", "additional domain to include (repeatable)")
 	fset.BoolVar(&resolveIPs, "resolve", false, "resolve telemetry domains to IPv4/IPv6 elements for --format nft")
 	fset.BoolVar(&dualStackIPv6, "ipv6", false, "also emit :: entries when --format hosts")

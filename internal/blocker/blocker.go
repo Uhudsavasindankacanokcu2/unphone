@@ -113,6 +113,18 @@ func RenderWithResolvedIPs(format string, domains []string, v4, v6 []string) (st
 		}
 		return b.String(), nil
 
+	case "coredns":
+		var b strings.Builder
+		b.WriteString("# unphone CoreDNS hosts blocklist\n")
+		b.WriteString("hosts {\n")
+		for _, d := range clean {
+			fmt.Fprintf(&b, "    0.0.0.0 %s\n", d)
+			fmt.Fprintf(&b, "    :: %s\n", d)
+		}
+		b.WriteString("    fallthrough\n")
+		b.WriteString("}\n")
+		return b.String(), nil
+
 	case "sing-box", "singbox":
 		payload := struct {
 			Version int `json:"version"`
@@ -193,7 +205,7 @@ func RenderWithResolvedIPs(format string, domains []string, v4, v6 []string) (st
 		return strings.Join(clean, "\n") + "\n", nil
 
 	default:
-		return "", fmt.Errorf("unsupported format %q (expected hosts, hosts6, pf, nft, dnsmasq, unbound, adguard, sing-box, clash, lsrules, rpz, or list)", format)
+		return "", fmt.Errorf("unsupported format %q (expected hosts, hosts6, pf, nft, dnsmasq, unbound, adguard, coredns, sing-box, clash, lsrules, rpz, or list)", format)
 	}
 }
 
